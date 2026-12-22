@@ -63,9 +63,20 @@ Komut boş bir kayıt açar ve Claude Code ya da Codex ayarına ekleyeceğin sat
 - Yedek için **gizli** bir GitHub deposu bağla. Bağlamazsan kayıt yalnız bilgisayarında kalır.
 - Kayıtları okuyan, kullandığın yapay zekâ hizmetidir. Şifre ve anahtar yazdırma.
 
-## İkinci beyinden farkı
+## İkinci beyin sistemlerinden farkı
 
-Alışılmış ikinci beyinde notu sen alırsın ve okuduklarını biriktirirsin. Burada notu yapay zekâ alır ve konu sensin: neye karar verdin, neden vazgeçtin, hangi iş nerede kaldı.
+Yapay zekâya bağlanan ikinci beyin sistemleriyle temel fikir aynı: önemli olanı dosyaya yaz, sonraki sohbette geri oku. Ayrıldıkları yer, neyi topladıkları ve ne kadar büyük oldukları.
+
+| | İkinci beyin sistemlerinde yaygın olan | Vakanüvis |
+|---|---|---|
+| **Ne toplar?** | Notlar, makaleler, videolar, görevler | Yalnız seni: kararların, tercihlerin, işlerinin durumu |
+| **Bilgi sohbete nasıl gelir?** | Birçoğu ilgili notu kendiliğinden getirir | Yapay zekâ kısa bir giriş okur, gerisini gerekince kendisi arar |
+| **Nerede çalışır?** | Bazıları yalnız kendi klasöründe açılan sohbette | Hangi projede sohbet açarsan aç aynı kayıt |
+| **Geçmişi kim korur?** | Çoğunlukla yapay zekânın dikkati | Git kancası; eski günü değiştiren kayıt reddedilir |
+| **Ne kadar büyük?** | Arama dizini, arka plan işleri, bazılarında on binlerce satır kod | Yaklaşık 2.000 satır Python, arka planda çalışan bir şey yok |
+| **Görünüm** | Çoğu not uygulamasıyla birlikte gelir | Düz dosyalar, arayüz yok |
+
+Okuduklarını biriktirmek, notlarını görsel olarak gezmek ya da ilgili notun her mesajda kendiliğinden gelmesini istiyorsan ikinci beyin sistemi sana daha uygun. Yapay zekânın seni ve işlerini hatırlamasını, bunu da baştan sona okuyabileceğin küçük bir sistemle yapmasını istiyorsan Vakanüvis bunun için.
 
 ## İçinde ne var?
 
