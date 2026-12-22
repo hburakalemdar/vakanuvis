@@ -14,6 +14,7 @@ Kanca reddederse mesajı olduğu gibi gösterir; --no-verify kullanmaz. Mesaj ka
        · 4 push olmadı (commit yerelde) · 5 gönderildi ama başka oturumun commit edilmemiş değişikliği stash'te kaldı
 Yol olarak yalnız dosya verilir (klasör ve desen kabul edilmez); birden çok -m paragraf olarak birleşir.
 """
+import contextlib
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -178,6 +179,14 @@ def main(argv):
     if depo.git('rev-parse', '--git-dir')[0]:
         print(f'kaydet: git deposu değil: {kok}', file=sys.stderr)
         return 2
+    # kancalar `git clone` ile gelmez: korumasız kopyada kayıt atılmaz
+    koruma = koruma_modulu()
+    if not koruma.kancalar_saglam(kok):
+        with contextlib.redirect_stdout(sys.stderr):
+            if koruma.kur(kok):
+                print('kaydet: koruma kancaları kurulamadı (yukarıdaki mesaja bak); kayıt yapılmadı, kullanıcıya bildir.')
+                return 1
+            print('kaydet: bu kopyada koruma kancaları eksikti, kuruldu.')
     # aynı anda tek çağrı: ikinci çağrı birincinin rebase'ine karışmasın
     kilit = open(depo._git_yolu('kaydet.kilit'), 'w')
     fcntl.flock(kilit, fcntl.LOCK_EX)
@@ -259,7 +268,7 @@ def main(argv):
         print('kaydet: pull yapılamadı (ağ ya da başka hata)'
               + ('; commit yerelde duruyor, sonraki çağrı yeniden dener.' if depo.bekleyen() else '.'), file=sys.stderr)
         return 4
-    stash_kaldi = 'autostash resulted in conflicts' in (r[1] + r[2])
+    stash_kaldi = bool(depo.git('ls-files', '-u')[1].strip())  # git'in uyarı cümlesi sürümden sürüme değişiyor
     stash_mesaji = ''
     if stash_kaldi:
         depo.goster(r)

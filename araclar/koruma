@@ -30,6 +30,8 @@ BURASI = os.path.dirname(os.path.abspath(__file__))
 BOS_AGAC = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 SIFIR = re.compile(r'^0+$')
 ISTEK = 'Kullanıcı istedi:'
+SILINDI = '- silindi · kullanıcı istedi'  # silinen satırın yerine yazılabilir: sonraki satırların numarası kaymaz
+EN_COK_KAYIP = 8  # uyarıda ve rette gösterilen kayıp satır
 GUN_DOSYA = re.compile(r'^gunler/(\d{4}-\d{2}-\d{2})\.md$')
 SINIRLAR = (
     (re.compile(r'^BASLANGIC\.md$'), 15),
@@ -116,16 +118,19 @@ class Fark:
         return cikti
 
     def yalniz_silme(self, yol, izinli):
-        """Eski hâlden `izinli` satırlar (Counter) çıkınca kalan, yeni hâlin başı mı: başka silme, değiştirme, araya ekleme yok."""
-        hak, kalan = collections.Counter(izinli), []
+        """Eski hâlden `izinli` satırlar (Counter) çıkınca ya da yerlerine SILINDI yazılınca kalan, yeni hâlin başı mı: başka
+        silme, değiştirme, araya ekleme yok."""
+        hak = collections.Counter(izinli)
+        var = any(y == yol and d != 'D' for d, y in self.dosyalar)
+        yeni = self.yeni_hal(yol) if var else []
+        yerler = {0}  # yeni hâlde buraya kadar eşleşen satır sayıları; SILINDI yazılmış da olabilir, yazılmamış da
         for s in self.eski(yol):
             if hak[s] > 0:
                 hak[s] -= 1
+                yerler |= {i + 1 for i in yerler if yeni[i:i + 1] == [SILINDI]}
             else:
-                kalan.append(s)
-        var = any(y == yol and d != 'D' for d, y in self.dosyalar)
-        yeni = self.yeni_hal(yol) if var else []
-        return yeni[:len(kalan)] == kalan
+                yerler = {i + 1 for i in yerler if yeni[i:i + 1] == [s]}
+        return bool(yerler)
 
     def eklenenler(self, yol, durum):
         """(satır no, metin) listesi: yeni hâlde eklenen satırlar."""
@@ -180,22 +185,41 @@ def tasinan_satirlar(fark, yol):
     return cikti
 
 
-def kaybolan(eski, yeni, tasinan=()):
-    """Eski metnin yeni hâlde durmayan karakter sayısı (boşluksuz). Satırın yeri değişmişse, satır yeniden bölünmüşse ya da
-    uzun satırın bir parçası düzeltilmişse duran kısım kayıp sayılmaz. Öbekler yalnız eklenen satırlarda ve birer kez
+def kayip_satirlar(eski, yeni, tasinan=()):
+    """Eski metnin yeni hâlde durmayan kısmı: [(satır, kaybolan karakter, satırın boyu)], boşluksuz. Satırın yeri
+    değişmişse, satır yeniden bölünmüşse ya da uzun satırın bir parçası düzeltilmişse duran kısım kayıp sayılmaz. Öbekler yalnız eklenen satırlarda ve birer kez
     aranır: kalan satırların benzer kalıbı (liste, tablo) silinen satırı duruyor göstermesin."""
     onceki, duran = {s.rstrip() for s in eski}, {s.rstrip() for s in yeni}
     eski = [s for s in eski if s.rstrip() not in duran]
     ek = ' '.join(s for s in yeni if s.rstrip() not in onceki).split()
     obekler = collections.Counter(tuple(ek[i:i + OBEK]) for i in range(len(ek) - OBEK + 1))
-    kelimeler = [(k, s.rstrip() in tasinan) for s in eski for k in s.split()]
-    kaldi = [tasindi for _, tasindi in kelimeler]
+    kelimeler = [(k, n) for n, s in enumerate(eski) for k in s.split()]
+    kaldi = [eski[n].rstrip() in tasinan for _, n in kelimeler]
     for i in range(len(kelimeler) - OBEK + 1):
         obek = tuple(k for k, _ in kelimeler[i:i + OBEK])
         if obekler[obek] > 0:
             obekler[obek] -= 1
             kaldi[i:i + OBEK] = [True] * OBEK
-    return boy(k for (k, _), var in zip(kelimeler, kaldi) if not var)
+    kayip = collections.Counter()
+    for (k, n), var in zip(kelimeler, kaldi):
+        kayip[n] += 0 if var else len(k)
+    return [(s, kayip[n], boy(s.split())) for n, s in enumerate(eski) if kayip[n]]
+
+
+def kaybolan(eski, yeni, tasinan=()):
+    return sum(kayip for _, kayip, _ in kayip_satirlar(eski, yeni, tasinan))
+
+
+def kayip_listesi(fark, yol):
+    """Güncel dosyadan bu farkta çıkan, başka dosyaya da taşınmayan satırların dökümü. Yarısından çoğu duran satır
+    düzeltilmiş sayılır; tarih satırı ve başlık gösterilmez."""
+    durum = next((d for d, y in fark.dosyalar if y == yol), None)
+    if durum in (None, 'A'):
+        return []
+    kayip = kayip_satirlar(fark.eski(yol), fark.yeni_hal(yol) if durum != 'D' else [], tasinan_satirlar(fark, yol))
+    cikan = [s.strip() for s, n, toplam in kayip if n * 2 > toplam and not s.startswith(('#', 'Güncelleme:'))]
+    liste = [f'    - {s[:160]}{"…" if len(s) > 160 else ""}' for s in (x.removeprefix('- ') for x in cikan[:EN_COK_KAYIP])]
+    return liste + ([f'    … {len(cikan) - EN_COK_KAYIP} satır daha'] if len(cikan) > EN_COK_KAYIP else [])
 
 
 def guncel_neden(fark, yol):
@@ -338,9 +362,18 @@ def uyarilar(fark):
     if guncel and not any(y.startswith('gunler/') for y in yollar) and not gun_satiri_yeni(guncel):
         cikti.append('uyarı: güncel dosya değişti, gunler/ değişmedi; karar, kural, tamamlanma ya da başlangıçsa '
                      'gunler/ satırı ekle')
+    arac = [yol for durum, yol in fark.dosyalar if yol.startswith('araclar/') and durum != 'A']
+    if arac:
+        cikti.append(f'uyarı: kaydı koruyan araçlar değişiyor ({", ".join(arac[:5])}); kullanıcı istemediyse geri al')
     for durum, yol in fark.dosyalar:
         if durum == 'D':
+            if yol.endswith('.md') and not KORUNAN.match(yol) and not eklemeli_mi(yol):
+                n = sum(1 for s in fark.eski(yol) if s.strip())
+                cikti.append(f'uyarı: {yol} siliniyor ({n} dolu satır); içindeki bilgi başka dosyada durmuyorsa geri al')
             continue
+        kayip = kayip_listesi(fark, yol) if durum == 'M' and KORUNAN.match(yol) and not guncel_neden(fark, yol) else []
+        if kayip:
+            cikti.append('\n'.join([f'uyarı: {yol} şu bilgileri yitiriyor; hâlâ doğru olan varsa geri koy, eskiyeni tarihçeye taşı:', *kayip]))
         for desen, sinir in SINIRLAR:
             if desen.match(yol):
                 n = len(fark.yeni_hal(yol))
@@ -367,9 +400,11 @@ def ret_eklemeli(kotu):
               file=sys.stderr)
 
 
-def ret_guncel(kotu):
+def ret_guncel(kotu, fark=None):
     for yol, neden in kotu:
         print(f'güncel dosya: {yol} metnini kaybediyor ({neden}). --no-verify kullanma.', file=sys.stderr)
+        for s in kayip_listesi(fark, yol) if fark else ():
+            print(s, file=sys.stderr)
     print('  Ayrıntıyı silme, taşı: satır aynı commit\'te başka bir kayıt .md dosyasına aynen eklenirse kayıp sayılmaz '
           '(daha önce kopyalanmış satır sayılmaz).\n'
           '  Gönderilmemiş kendi eklemeni geri alıyorsan --amend yerine `git reset --soft HEAD~1` yap, sonra yeniden kaydet.\n'
@@ -431,7 +466,7 @@ def commit_msg(dosya):
             return 0
     ret_eklemeli(kotu)
     if guncel:
-        ret_guncel(guncel)
+        ret_guncel(guncel, fark)
     if istek and not gun_var:
         print(f'  `{ISTEK}` var ama bu commit gunler/{bugun}.md dosyasına satır eklemiyor.', file=sys.stderr)
     elif istek:
@@ -595,10 +630,48 @@ def bizim_kanca(yol, ad):
     return bool(m) and metin == kanca_metni(KANCA, m.group(1), ad)
 
 
-def kur(depo):
+def kanca_klasoru(depo):
     kok = git('-C', depo, 'rev-parse', '--git-path', 'hooks').decode().strip()
-    kok = kok if os.path.isabs(kok) else os.path.join(depo, kok)
-    os.makedirs(kok, exist_ok=True)
+    return kok if os.path.isabs(kok) else os.path.join(depo, kok)
+
+
+def ortak_kanca_ayari(depo):
+    """`core.hooksPath` bu depoya özel değil de bütün depolar için ayarlıysa değeri; değilse None."""
+    kapsam, _, yol = git('-C', depo, 'config', '--show-scope', '--get', 'core.hooksPath', kontrol=False).decode().strip().partition('\t')
+    return yol if yol and kapsam not in ('local', 'worktree') else None
+
+
+def kancalar_saglam(depo):
+    """Üç kanca da bizim, gösterdikleri gövde de yerinde mi. Kancalar `git clone` ile gelmez."""
+    if ortak_kanca_ayari(depo):
+        return False
+    for ad in KIPLER:
+        yol = os.path.join(kanca_klasoru(depo), ad)
+        if not bizim_kanca(yol, ad) or not os.access(yol, os.X_OK):
+            return False
+        with open(yol, encoding='utf-8') as f:
+            govde = re.search(r'Gövde: (.+)$', f.read(), re.M).group(1)
+        if not os.access(govde, os.X_OK):
+            return False
+    return True
+
+
+def kur(depo):
+    ortak = ortak_kanca_ayari(depo)
+    if ortak:
+        yerel = os.path.join(git('-C', depo, 'rev-parse', '--path-format=absolute', '--git-common-dir').decode().strip(), 'hooks')
+        print(f'kur: git ayarında bütün depolar için ortak bir kanca klasörü var (core.hooksPath = {ortak}). Oraya yazılsa '
+              'kancalar başka depolarda da çalışırdı; hiçbir kanca yazılmadı.\n'
+              '  Yalnız bu depoda ayrı klasör kullanmak için (ortak kancalar bu depoda çalışmaz olur):\n'
+              f'    git -C "{depo}" config core.hooksPath "{yerel}"\n'
+              f'    "{os.path.join(BURASI, "koruma")}" kur "{depo}"', file=sys.stderr)
+        return 1
+    kok = kanca_klasoru(depo)
+    try:
+        os.makedirs(kok, exist_ok=True)
+    except OSError:
+        print(f'kur: kanca klasörü kullanılamıyor: {kok} (core.hooksPath ayarına bak); hiçbir kanca yazılmadı', file=sys.stderr)
+        return 1
     govde = os.path.join(BURASI, 'koruma')
     yollar = [(ad, os.path.join(kok, ad)) for ad in KIPLER]
     yabanci = [yol for ad, yol in yollar if os.path.lexists(yol) and not bizim_kanca(yol, ad)]

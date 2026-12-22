@@ -115,6 +115,19 @@ class Eklemeli(KayitKlonu):
         yaz(self.a, BUGUN_DOSYA, '- düzeltme · 2031-01-01 dosyasından b satırı silindi (Kullanıcı istedi)\n', 'a')
         self.gecti([G1, BUGUN_DOSYA], 'Kullanıcı istedi: b satırı silinsin')
 
+    def test_silinen_satirin_yerine_iz_birakilir(self):
+        gun = '- düzeltme · b satırı silindi (Kullanıcı istedi)\n'
+        yaz(self.a, G1, '# 2031-01-01\n- a · bir → x\n- silindi · kullanıcı istedi\n- c · üç → z\n')
+        self.reddedildi(G1)  # iz satırı tek başına izin değildir
+        yaz(self.a, BUGUN_DOSYA, gun, 'a')
+        self.gecti([G1, BUGUN_DOSYA], 'Kullanıcı istedi: b satırı silinsin')
+        r = git(self.a, 'push', kontrol=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # iz satırından başka metin silinenin yerine geçemez
+        yaz(self.a, G1, '# 2031-01-01\n- a · uydurma → x\n- silindi · kullanıcı istedi\n- c · üç → z\n')
+        yaz(self.a, BUGUN_DOSYA, gun, 'a')
+        self.reddedildi(G1, 'Kullanıcı istedi: a satırı silinsin', ek_yollar=[BUGUN_DOSYA])
+
     def test_kullanici_istedi_gun_satiri_yoksa_reddedilir(self):
         yaz(self.a, G1, '# 2031-01-01\n- a · bir → x\n- c · üç → z\n')
         err = self.reddedildi(G1, 'Kullanıcı istedi: b satırı silinsin')
@@ -282,6 +295,31 @@ class Uyari(KayitKlonu):
         kod, err = self.commit(self.a, ['alanlar/deneme/durum.md', 'gunler/2031-01-01.md'])
         self.assertEqual(kod, 0, err)
         self.assertNotIn('uyarı', err)
+
+    def test_guncel_dosyadan_cikan_satirlar_gosterilir(self):
+        yol = 'alanlar/deneme/durum.md'
+        yaz(self.a, yol, ''.join(f'- {ad} bilgisi burada duruyor\n' for ad in ('birinci', 'ikinci', 'üçüncü', 'dördüncü')), 'a')
+        self.assertEqual(self.commit(self.a, [yol])[0], 0)
+        yaz(self.a, yol, oku(self.a, yol).replace('- ikinci bilgisi burada duruyor\n', ''))
+        kod, err = self.commit(self.a, [yol])
+        self.assertEqual(kod, 0, err)
+        self.assertIn(f'{yol} şu bilgileri yitiriyor', err)
+        self.assertIn('    - ikinci bilgisi burada duruyor', err)
+        self.assertNotIn('üçüncü', err)
+        # tarihçeye aynen taşınan satır kayıp değildir
+        yaz(self.a, yol, oku(self.a, yol).replace('- üçüncü bilgisi burada duruyor\n', ''))
+        yaz(self.a, 'alanlar/deneme/gecmis.md', '- üçüncü bilgisi burada duruyor\n', 'a')
+        kod, err = self.commit(self.a, [yol, 'alanlar/deneme/gecmis.md'])
+        self.assertEqual(kod, 0, err)
+        self.assertNotIn('yitiriyor', err)
+
+    def test_arac_degisince_ve_md_silinince_uyarir(self):
+        yaz(self.a, 'araclar/koruma', '# ek\n', 'a')
+        os.remove(os.path.join(self.a, 'deneme-defter/defter.md'))
+        kod, err = self.commit(self.a, ['araclar/koruma', 'deneme-defter/defter.md'])
+        self.assertEqual(kod, 0, err)
+        self.assertIn('kaydı koruyan araçlar değişiyor (araclar/koruma)', err)
+        self.assertIn('deneme-defter/defter.md siliniyor (1 dolu satır)', err)
 
     def test_kurallar_ve_baslangic_siniri(self):
         # var olan metin korunur, altına satır eklenir: baştan yazmayı güncel dosya koruması reddeder
@@ -503,6 +541,14 @@ class Guncel(KayitKlonu):
                 yaz(self.a, self.KART, yeni)
                 self.reddedildi(self.KART)
                 git(self.a, 'checkout', '-q', 'HEAD', '--', self.KART)
+
+    def test_rette_kaybolan_satirlar_sayilir(self):
+        satirlar = self.METIN.splitlines(True)
+        yaz(self.a, self.KART, ''.join(satirlar[:5]))
+        err = self.reddedildi(self.KART)
+        self.assertIn('    - ' + satirlar[6].strip().removeprefix('- ')[:60], err)
+        self.assertIn('satır daha', err)
+        self.assertNotIn(satirlar[2].strip(), err)
 
     def test_yaridan_az_kayip_gecer(self):
         yaz(self.a, self.KART, ''.join(self.METIN.splitlines(True)[:13]))
@@ -843,6 +889,19 @@ assert not al('koruma').GUNCEL_YOL.findall(' ~/baska-depo/alanlar/spor/durum.md'
                     self.assertTrue(os.access(self.kanca(ad), os.X_OK))
         self.assertEqual(sorted(x for x in os.listdir(os.path.dirname(self.kanca('x'))) if not x.endswith('.sample')),
                          sorted(yeni))
+
+    def test_ortak_kanca_klasorune_yazmaz(self):
+        ortak = os.path.join(self.tmp, 'ortak')
+        os.mkdir(ortak)
+        yaz(self.tmp, 'gitconfig', f'[core]\n hooksPath = {ortak}\n')
+        ortam = {**os.environ, 'GIT_CONFIG_GLOBAL': os.path.join(self.tmp, 'gitconfig')}
+        r = subprocess.run([sys.executable, KORUMA, 'kur', self.a], capture_output=True, text=True, env=ortam)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('config core.hooksPath', r.stderr)
+        self.assertEqual(os.listdir(ortak), [])
+        git(self.a, 'config', 'core.hooksPath', '.git/hooks')  # yalnız bu depoya özel ayar kurulumu durdurmaz
+        r = subprocess.run([sys.executable, KORUMA, 'kur', self.a], capture_output=True, text=True, env=ortam)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_elle_degistirilmis_ve_baglantili_kancaya_dokunmaz(self):
         eski = {ad: kanca_yaz(KORUMA, ad) for ad in ('pre-commit', 'commit-msg', 'pre-push')}

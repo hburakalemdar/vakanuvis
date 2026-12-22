@@ -126,18 +126,42 @@ class Kaydet(KayitKlonu):
         self.assertEqual(self.uzaktaki(yol).count('- 2031-01-03 · kahve · 85'), 1)
 
     def test_cakismada_kayan_satir_atfi_duzeltilir(self):
+        yaz(self.a, G1, '- plan 2031-01-05 · spor · koşu\n', 'a')
+        self.assertEqual(self.kaydet(self.a, [G1], 'plan')[0], 0)
         b = self.klon('b')
         yaz(self.a, G1, '- a-oturumu · araya giren satır → x\n', 'a')
         self.assertEqual(self.kaydet(self.a, [G1], 'a')[0], 0)
-        # b kendi 5. satırına plan, 6. satırına o plana atıf yazıyor; uzaktan 1 satır gelince ikisi de 1 kayar
-        yaz(b, G1, f'- plan 2031-02-01 · spor · koşu\n- sonuç · {G1}:2 · plan 2031-01-05 a · ertelendi → {G1}:5\n', 'a')
-        git(b, 'config', 'core.hooksPath', '/dev/null')  # atıf sentetik; burada sınanan yalnız numara çevirisi
+        # b kendi 6. satırına plan, 7. satırına o plana atıf yazıyor; uzaktan 1 satır gelince ikisi de 1 kayar
+        yaz(b, G1, f'- plan 2031-02-01 · spor · koşu\n- sonuç · {G1}:5 · plan 2031-01-05 spor · ertelendi → {G1}:6\n', 'a')
         kod, cikti = self.kaydet(b, [G1], 'b')
         self.assertEqual(kod, 0, cikti)
         self.assertIn('1 satır aşağı kaydı', cikti)
         son = self.uzaktaki(G1).split('\n')
-        self.assertEqual(son[5], '- plan 2031-02-01 · spor · koşu')
-        self.assertEqual(son[6], f'- sonuç · {G1}:2 · plan 2031-01-05 a · ertelendi → {G1}:6')
+        self.assertEqual(son[6], '- plan 2031-02-01 · spor · koşu')
+        self.assertEqual(son[7], f'- sonuç · {G1}:5 · plan 2031-01-05 spor · ertelendi → {G1}:7')
+
+    def test_klonda_kanca_yoksa_kurulur_ve_ezme_reddedilir(self):
+        c = os.path.join(self.tmp, 'c')
+        git(self.tmp, 'clone', '-q', self.uzak, c)  # `koruma kur` çağrılmadı: yeni bilgisayardaki klon
+        self._kimlik(c)
+        yaz(c, G1, '# 2031-01-01\n- robot · ezdi → x\n')
+        kod, cikti = self.kaydet(c, [G1], 'ezme')
+        self.assertEqual(kod, 1, cikti)
+        self.assertIn('koruma kancaları eksikti, kuruldu', cikti)
+        self.assertIn(f'eklemeli dosya: {G1}', cikti)
+        self.assertNotIn('ezdi', self.uzaktaki(G1))
+
+    def test_kanca_kurulamiyorsa_kayit_durur(self):
+        for hazirla in (lambda: yaz(self.a, '.git/hooks/pre-commit', '#!/bin/sh\necho baska\n'),
+                        lambda: git(self.a, 'config', 'core.hooksPath', '/dev/null')):
+            hazirla()
+            yaz(self.a, G1, '- d · dört → w\n', 'a')
+            kod, cikti = self.kaydet(self.a, [G1], 'x')
+            self.assertEqual(kod, 1, cikti)
+            self.assertIn('kayıt yapılmadı', cikti)
+            self.assertNotIn('Traceback', cikti)
+            self.assertNotIn('- d · dört', self.uzaktaki(G1))
+        self.assertIn('echo baska', oku(self.a, '.git/hooks/pre-commit'))
 
     def test_reddedilen_commit_indekste_kalmaz(self):
         yaz(self.a, G1, '# 2031-01-01\n- robot · ezdi → x\n')
