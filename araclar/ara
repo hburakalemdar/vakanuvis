@@ -5,10 +5,10 @@ Kullanım: araclar/ara [--projeler] [--hepsi] [--kok KLASOR] [--defter KLASOR] T
   --projeler  proje kartlarının gösterdiği .md dosyalarında da arar
   --hepsi     dosya ve satır sınırını kaldırır, satırları kırpmaz
 
-Birden çok terim verilirse hepsini içeren satırlar bulunur. Büyük-küçük harf ve şapka fark etmez (`İ` ↔ `i`, `â` ↔ `a`).
+Birden çok terim verilirse hepsini içeren satırlar bulunur. Büyük-küçük harf ve şapka fark etmez (`İ` ↔ `i`, `â` ↔ `a`); `ai` araması `AI` geçen satırı da bulur.
 
 Sonuçlar üç basamaklıdır:
-  1. Aynen geçen satırlar. Önce yolunda terim geçen dosyalar, sonra en yeni tarihli dosyalar; `ham/` altı en sonda.
+  1. Aynen geçen satırlar. Önce terimin kelime başında geçtiği, sonra yolunda terim geçen dosyalar, sonra en yeni tarihli dosyalar; `ham/` altı en sonda.
   2. "ekli hâliyle": terimin aynen geçmediği dosyalarda ek almış ya da sesi değişmiş hâli (`kayıt` ↔ `kaydı`).
      Ortak kök en az 4 harftir; 1-2 harflik terim (`B1`) satırda aynen durmalıdır.
   3. "olası": hiçbir satır uymuyorsa kelimelerin dağınık geçtiği en çok 5 dosya. İpucudur, sonuç sayılmaz.
@@ -48,6 +48,11 @@ SOZ = re.compile(r'\d{4}-\d{2}-\d{2}|[^\W_]+')  # tarih bölünmez; `Häbaläine
 def duz(s):
     """Arama katlaması: Türkçe katlama + şapkasız ünlü (`kâğıt` ↔ `kağıt`)."""
     return katla(s).translate(_SAPKA)
+
+
+def gevsek(s):
+    """duz + `ı` ve `i` aynı: `AI` Türkçede `aı` diye katlanır, `ai` diye arayan da bulsun."""
+    return duz(s).replace('ı', 'i')
 
 
 def yol_katla(s):
@@ -235,7 +240,12 @@ def olasi(terimler, metinler):
 
 def ara(terimler, kayitlar, defter, projeler):
     """(gruplar, ekliler, okunamayan, metinler) döner; metinler yalnız sonuç yokken olası dosyaları seçmek içindir."""
-    katli = [duz(t) for t in terimler]
+    katli, gevsekler = [duz(t) for t in terimler], [gevsek(t) for t in terimler]
+    bas = [re.compile(r'(?<![^\W_])' + re.escape(t)) for t in gevsekler]
+
+    def deger(s):
+        """Satırın yeri: terimler kelime başında mı (`iş` için `alışveriş` sonra gelir), `ı`/`i` farkı da tutuyor mu."""
+        return all(b.search(gevsek(s)) for b in bas), all(t in duz(s) for t in katli)
     aranan = anlamli(' '.join(terimler))
     kisa_terimler, bul = kisalar(' '.join(terimler)), kok_bulucu(aranan, kisa=False)
     kaynaklar = []
@@ -262,7 +272,8 @@ def ara(terimler, kayitlar, defter, projeler):
             okunamayan.append(ad)
             continue
         metinler.append((etiket, ad, satirlar))
-        es = [(no, s) for no, s in enumerate(satirlar, 1) for k in (duz(s),) if all(t in k for t in katli)]
+        es = [(no, s) for no, s in enumerate(satirlar, 1) for k in (gevsek(s),) if all(t in k for t in gevsekler)]
+        es.sort(key=lambda x: deger(x[1]), reverse=True)  # sınır aşılırsa önce bunlar gösterilir
         hedef = gruplar
         if not es and aranan and len(bul('\n'.join(satirlar))) == len(aranan):
             hedef = ekliler
@@ -270,12 +281,13 @@ def ara(terimler, kayitlar, defter, projeler):
         if es:
             yolda = any(yol_katla(t) in yol_katla(ad) for t in terimler)
             oran = len(es) / max(1, len([x for x in satirlar if x.strip()]))
-            hedef.append((etiket, ad, dosya_tarihi(yol), es, yolda, oran))
+            hedef.append((etiket, ad, dosya_tarihi(yol), es, yolda, oran, hedef is ekliler or deger(es[0][1])[0]))
     for g in (gruplar, ekliler):
         g.sort(key=lambda g: g[1])
         g.sort(key=lambda g: g[5], reverse=True)
         g.sort(key=lambda g: g[2], reverse=True)
         g.sort(key=lambda g: g[4], reverse=True)
+        g.sort(key=lambda g: g[6], reverse=True)
         g.sort(key=lambda g: ham_mi(g[1]))
     return gruplar, ekliler, okunamayan, metinler
 
@@ -294,7 +306,7 @@ def bicimle(gruplar, ekliler, okunamayan, terimler, hepsi=False):
     ek = f' · okunamayan {len(okunamayan)} dosya' if okunamayan else ''
     if not gruplar and not ekliler:
         return 'ara: sonuç yok' + ek
-    katli = [duz(t) for t in terimler]
+    katli = [gevsek(t) for t in terimler]
     bul = kok_bulucu(anlamli(' '.join(terimler)), kisa=False)
 
     def say(grup):
@@ -308,9 +320,9 @@ def bicimle(gruplar, ekliler, okunamayan, terimler, hepsi=False):
     def grup_yaz(grup, en_cok_dosya, en_cok_satir, kisalt_satir):
         nonlocal kirpildi
         gosterilen = grup if hepsi else grup[:en_cok_dosya]
-        for etiket, ad, _, es, _, _ in gosterilen:
+        for etiket, ad, _, es, *_ in gosterilen:
             cikti.append(f'[{etiket}] {ad} ({len(es)})')
-            sinirli = es if hepsi else es[:en_cok_satir]
+            sinirli = sorted(es if hepsi else es[:en_cok_satir])
             for no, s in sinirli:
                 k = s if hepsi else kisalt_satir(s)
                 kirpildi = kirpildi or k != s
@@ -321,7 +333,7 @@ def bicimle(gruplar, ekliler, okunamayan, terimler, hepsi=False):
         if len(grup) > len(gosterilen):
             cikti.append(f'… {len(grup) - len(gosterilen)} dosya daha (tamamı için --hepsi)')
 
-    grup_yaz(gruplar, EN_COK_DOSYA, EN_COK_SATIR, lambda s: kirp(s, katli))
+    grup_yaz(gruplar, EN_COK_DOSYA, EN_COK_SATIR, lambda s: kirp(s, katli, gevsek))
     if ekliler:
         cikti.append('ekli hâliyle (dosyada aynen geçmiyor; ek almış ya da sesi değişmiş hâli olabilir, satırı okuyup doğrula):')
         sinir = (EN_COK_EKLI, EN_COK_EKLI_SATIR) if gruplar else (EN_COK_YALNIZ_EKLI, EN_COK_YALNIZ_EKLI_SATIR)

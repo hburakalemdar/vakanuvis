@@ -69,6 +69,17 @@ class Sentetik(unittest.TestCase):
         self.assertEqual(self.ara('ışık')[0], self.ara('IŞIK')[0])
         self.assertEqual(self.ara('İngilizce')[0], self.ara('ingilizce')[0])
 
+    def test_noktali_noktasiz_i_ayrilmaz(self):
+        yaz(os.path.join(self.haf, 'gunler', '2026-11-06.md'), '- iş · AI aracı seçildi\n- iş · api anahtarı yenilendi\n')
+        self.assertIn('AI aracı seçildi', self.ara('ai')[0])
+        self.assertIn('api anahtarı yenilendi', self.ara('API')[0])
+
+    def test_kelime_basi_one_gecer(self):
+        yaz(os.path.join(self.haf, 'gunler', '2026-11-07.md'), '- ev · balkon boyandı\n')
+        yaz(os.path.join(self.haf, 'gunler', '2026-11-03.md'), '- ev · konu kapandı\n')
+        cikti = self.ara('kon')[0]
+        self.assertLess(cikti.index('konu kapandı'), cikti.index('balkon boyandı'))
+
     def test_bos_sonuc(self):
         self.assertEqual(self.ara('yokboylebirsey'), (BOS, 1))
 
