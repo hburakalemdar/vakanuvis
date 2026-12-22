@@ -1,27 +1,20 @@
 #!/usr/bin/env python3
-"""araclar/ara: Türkçe harf katlamalı arama. Salt okunur; hiçbir şey yazmaz.
+"""araclar/ara: kayıtlarda Türkçe arama. Salt okunur; hiçbir şey yazmaz.
 
 Kullanım: araclar/ara [--projeler] [--hepsi] [--kok KLASOR] [--defter KLASOR] TERIM [TERIM ...]
-- Kapsam: kayıt (.git ve araclar/ hariç), varsa defter klasörü; --projeler ile proje kartlarının (kayitlar/projeler/*.md)
-  ters tırnak içinde yol verdiği, projenin `Yol:` klasöründeki .md dosyaları.
-- Eşleşme: `_turkce.katla` ile büyük-küçük harf duyarsız (İ↔i, I↔ı), şapkasız (â î û ↔ a i u); birden çok terim verilirse hepsini içeren satır.
-- Çıktı: ilk satır `ara: N satır · M dosya`, varsa `· ayrıca ekli hâliyle N satır · M dosya` (yoksa `ara: sonuç yok`, hata
-  `ara: HATA <neden>`); sonra dosyaya göre
-  gruplu. Sıra: önce yolunda terimlerden biri geçen dosyalar (katlamalı ve ASCII: `saglik` ↔ `sağlık`), sonra dosya
-  tarihi (adındaki tarih, yoksa değişiklik tarihi; en yeni önce), eşitlikte eşleşme oranı (eşleşen / dolu satır); `ham/` altındaki
-  dosyalar hep en sonda. Her sonuç `yer:satır: metin`. En çok 20 dosya ve dosya başına 5 satır
-  gösterilir (`    … N satır daha`, `… N dosya daha (tamamı için --hepsi)`); `--hepsi` sınırı kaldırır.
-  300 karakterden uzun satır eşleşmenin çevresinde kırpılır (kesilen uçta `…`); `--hepsi` satırı tam basar.
-- Ekli hâl: terimler bir dosyada aynen geçmiyor ama aynı satırda ek almış ya da sesi değişmiş hâlleri geçiyorsa (`kayıt` ↔
-  `kaydı`, `renk` ↔ `rengi`; kural `_turkce.ayni_kok`, ortak kök en az 4 harf) dosya aynen geçenlerin ardından `ekli hâliyle`
-  başlığı altında, 1-2 harflik terim (`B1`) satırda aynen durmak şartıyla,
-  en çok 5 dosya ve dosya başına 2 satır (aynen geçen hiç yoksa 10 dosya, 3 satır) gösterilir.
-- Kelimeler hiçbir yerde aynı satırda yoksa ilk satır yine `ara: sonuç yok`tur; ardından başka kelimeyle yeniden arama
-  hatırlatması (yalnız ekli hâl bulununca da yazılır), altında `olası` etiketiyle en çok 5 dosya gelir: kelimeler dosyanın
-  ayrı satırlarında ya da yolunda geçiyor (üç harfli kök burada sayılır: `kolum` ↔ `kol`), az dosyada geçen kelime ağır basar. En çok kelimeyi tutan satır bir başlıksa altındaki iki satır da verilir.
-  Kaynak etiketleri: [kayıt], [defter], [proje]. İkili dosya (NUL baytlı) atlanır; UTF-8 olmayan metin
-  dosyası atlanır ve ilk satırda `okunamayan N dosya` diye sayılır.
-Çıkış kodu: 0 sonuç var, 1 sonuç yok (olası dosya gösterilse de), 2 hata.
+  --projeler  proje kartlarının gösterdiği .md dosyalarında da arar
+  --hepsi     dosya ve satır sınırını kaldırır, satırları kırpmaz
+
+Birden çok terim verilirse hepsini içeren satırlar bulunur. Büyük-küçük harf ve şapka fark etmez (`İ` ↔ `i`, `â` ↔ `a`).
+
+Sonuçlar üç basamaklıdır:
+  1. Aynen geçen satırlar. Önce yolunda terim geçen dosyalar, sonra en yeni tarihli dosyalar; `ham/` altı en sonda.
+  2. "ekli hâliyle": terimin aynen geçmediği dosyalarda ek almış ya da sesi değişmiş hâli (`kayıt` ↔ `kaydı`).
+     Ortak kök en az 4 harftir; 1-2 harflik terim (`B1`) satırda aynen durmalıdır.
+  3. "olası": hiçbir satır uymuyorsa kelimelerin dağınık geçtiği en çok 5 dosya. İpucudur, sonuç sayılmaz.
+
+İkili dosyalar atlanır; UTF-8 olmayan metin dosyaları ilk satırda `okunamayan N dosya` diye sayılır.
+Çıkış kodu: 0 sonuç var · 1 sonuç yok (olası dosya gösterilse de) · 2 hata
 """
 import datetime
 import glob

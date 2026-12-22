@@ -1,103 +1,105 @@
 # Vakanüvis
 
-**Yapay zekânın tuttuğu kişisel kayıt sistemi.** Vakanüvis, Osmanlı'da olayları günü gününe yazan resmî tarihçiydi. Burada da siz yaşarsınız, kaydı yapay zekâ tutar.
+**Yapay zekân her sohbette seni baştan tanımasın.**
 
-Claude Code ya da Codex ile konuşurken verdiğiniz kararlar, tercihleriniz, fikirleriniz ve projelerinizin durumu düz metin dosyalarına yazılır. Sonraki oturum bunları okur ve kaldığı yerden devam eder. Veritabanı, sunucu ya da ek paket yoktur; yalnız Markdown, git ve Python'un kendi kütüphanesi vardır.
+Vakanüvis, Claude Code ya da Codex ile konuşurken verdiğin kararları, tercihlerini ve işlerinin son durumunu senin yerine yazar. Yeni bir sohbet açtığında yapay zekâ bu notları okur ve kaldığın yerden devam eder.
 
-> *English:* Vakanüvis means "court chronicler". It is a personal record system written and maintained by your AI coding assistant. Related to a "second brain", but you do not take the notes: the assistant records your decisions, preferences and project status so the next session can pick up where you left off. Plain Markdown and git, no database and no dependencies. Git hooks stop the assistant from silently deleting or overwriting what it recorded earlier. Rules, tool messages and docs are in Turkish.
+Adını Osmanlı'nın resmî tarihçisinden alır: sen yaşarsın, kaydı o tutar.
 
-## İkinci beyin mi?
+## Bir örnek
 
-Akrabası sayılır ama tam olarak o değildir. Alışılmış ikinci beyinde notu siz alır, siz düzenlersiniz; amaç okuduklarınızı ve düşündüklerinizi biriktirip sonra kullanmaktır. Vakanüvis'te kaydı yapay zekâ tutar ve konusu sizsiniz: ne karar verdiniz, neyi neden değiştirdiniz, hangi iş nerede kaldı. Makale, alıntı ya da ders notu arşivi değildir; amacı bir sonraki konuşmada her şeyi baştan anlatmamanızdır.
+Mart ayında bisiklet lambası bakıyorsun:
 
-## Nasıl çalışır
+> **Sen:** Şu lambalardan hangisi iyi? Bu arada bana üçten fazla seçenek sunma, kararsız kalıyorum.
 
-Konuşma sırasında "bisiklet lambası bakıyorum, bana en fazla üç seçenek göster" dediğinizde yapay zekâ size cevap verir, bu tercihi de o günün dosyasına ekler. Neyin yazılacağını [KURALLAR.md](sablon/KURALLAR.md) anlatır, yazılanın bozulmamasını ise git kancaları sağlar.
+Yapay zekâ cevabını verir, o günün dosyasına da bir satır ekler:
 
-| Araç | Ne yapar |
-|---|---|
-| `kaydet` | Yalnız verilen dosyaları kaydeder, uzaktaki değişikliklerle birleştirir ve gönderir. İki oturum aynı güne satır eklediyse ikisini de korur. |
-| `koruma` | Git kancasıdır. Geçmiş günlerin silinmesini ya da değiştirilmesini, güncel dosyaların boşaltılmasını reddeder. |
-| `ara` | Türkçe harflere ve eklere göre arar: `İTALYANCA` yazınca `italyanca` geçen satırı bulur; kelime bir dosyada aynen geçmiyorsa ekli hâline de bakar (`kayıt` → `kaydı`). |
-| `kart` | Bir proje klasöründe oturum açılınca o projenin kısa durum kartını yapay zekâya verir. |
-| `acik` | Tarihi geçmiş planları, varsa sonucu olabilecek kayıtla yan yana listeler. Plan, `- sonuç · gunler/2026-03-03.md:3 · plan 2026-03-05 italyanca · oldu` gibi bir satır yazılınca listeden düşer. Siz çağırmadıkça çalışmaz. |
+```
+gunler/2026-03-14.md
+- alışveriş · Bisiklet lambası bakarken üçten fazla seçenek sunulunca kararsız kaldığını, en fazla üç öneri istediğini söyledi
+```
 
-## Denemek
+Haftalar sonra başka bir sohbette kulaklık sorduğunda bunu yeniden söylemen gerekmesin diye.
 
-Python 3 ve git yeterlidir. Betikler macOS'ta denendi; Linux'ta denenmedi, Windows desteklenmez.
+## Neden düz dosya?
+
+- **Açıp okuyabilirsin.** Her şey Markdown; veritabanı, sunucu, ek paket yok.
+- **Geçmiş kaybolmaz.** Yapay zekâ eski bir günü sen istemeden silmeye ya da değiştirmeye kalkarsa git kancası kaydı reddeder.
+- **Tahmin, gerçek yerine geçmez.** Yapay zekânın senden duymadığı, kendi çıkardığı şey ayrı bir dosyada onayını bekler.
+- **Türkçe arar.** `İTALYANCA` yazınca `italyanca` geçen satırlar da gelir; kelime aynen geçmiyorsa ekli hâline bakar (`kayıt` ve `kaydı` gibi).
+
+## Dene
+
+Python 3 ve git yeterli. Örnek kayıt, uydurma biri olan Deniz'e ait.
 
 ```sh
 git clone https://github.com/hburakalemdar/vakanuvis
 cd vakanuvis
-./kur ~/vakanuvis-deneme --ornek      # uydurma bir kişinin kaydıyla kurar
+./kur ~/vakanuvis-deneme --ornek
 cd ~/vakanuvis-deneme
 araclar/ara sürüş
 ```
 
-Geçmişi silmeyi denerseniz kanca durdurur:
+Şimdi geçmişi bozmayı dene:
 
 ```sh
 echo "- iş · tek satır" > gunler/2026-03-27.md
 araclar/kaydet gunler/2026-03-27.md -m "deneme"
-# eklemeli dosya: gunler/2026-03-27.md içinde silinen/araya eklenen satır var. …
 ```
 
-## Kendi kaydınızı açmak
+```
+eklemeli dosya: gunler/2026-03-27.md içinde silinen/araya eklenen satır var. …
+kaydet: commit atılmadı …
+```
+
+## Kendin için kur
 
 ```sh
 ./kur ~/Vakanuvis
 ```
 
-Komut boş bir kayıt klasörü açar ve yapay zekânın ayar dosyasına ekleyeceğiniz satırları gösterir. O dosyalara kendisi yazmaz. Kaydın yedeklenmesi için **gizli** bir uzak depo bağlamanız gerekir; bağlamazsanız `kaydet` commit'i yalnız bilgisayarınızda bırakır ve bunu söyler.
+Komut boş bir kayıt açar ve Claude Code ya da Codex ayarına ekleyeceğin satırları gösterir. Ayarlarına kendisi dokunmaz.
 
-Kayıtlarınız konuştuğunuz yapay zekâ hizmetine gider, çünkü onları okuyan odur. Şifre ve anahtar yazdırmayın.
+- Yedek için **gizli** bir GitHub deposu bağla. Bağlamazsan kayıt yalnız bilgisayarında kalır.
+- Kayıtları okuyan, kullandığın yapay zekâ hizmetidir. Şifre ve anahtar yazdırma.
 
-## Klasör düzeni
+## İkinci beyinden farkı
 
-```
-BASLANGIC.md      her oturumda okunan kısa giriş
-KURALLAR.md       ne, nereye, nasıl yazılır
-profil.md         kullanıcı hakkında kalıcı bilgi
-program.md        haftalık saatler
-gunler/           gün gün olaylar; yalnız sona eklenir
-alanlar/<alan>/   her alanın şu anki durumu ve değişiklik tarihçesi
-projeler/         proje kartları
-fikirler/         konuşulan fikirler ve akıbetleri
-bekleyen.md       yapay zekânın çıkardığı, sizin henüz onaylamadığınız şeyler
-defter.md         saklamak istediğiniz sözler ve notlar
-degisiklikler.md  haftalık program neden, ne zaman değişti
-proje-gecmisi.md  kartlardan taşınan eski proje bilgisi
-```
+Alışılmış ikinci beyinde notu sen alırsın ve okuduklarını biriktirirsin. Burada notu yapay zekâ alır ve konu sensin: neye karar verdin, neden vazgeçtin, hangi iş nerede kaldı.
 
-Yapay zekânın kendi çıkarımı `bekleyen.md` dosyasında durur ve siz onaylayana kadar karar sayılmaz.
+## İçinde ne var?
 
-## Ölçümler
+| Dosya | İçeriği |
+|---|---|
+| `gunler/` | Gün gün olanlar |
+| `alanlar/` | Spor, dil, sağlık gibi konuların son durumu |
+| `projeler/`, `fikirler/` | Her proje ve fikir için kısa bir kart |
+| `profil.md`, `program.md` | Sen ve haftalık saatlerin |
+| `bekleyen.md` | Onayını bekleyen çıkarımlar |
 
-Sistem bir kişinin gerçek kaydı üzerinde geliştirildi. Aşağıdaki sayılar o kayıtla yapılan küçük sınavlardan gelir; kayıt kişisel olduğu için sınav soruları bu depoda yoktur ve sonuçlar buradan yeniden üretilemez.
+| Araç | İşi |
+|---|---|
+| `kaydet` | Değişikliği kaydeder ve gönderir; iki sohbet aynı anda yazdıysa ikisini de korur |
+| `koruma` | Geçmişin silinmesini engelleyen git kancası |
+| `ara` | Bütün kayıtta Türkçe arama |
+| `kart` | Proje klasöründe sohbet açılınca o projenin kartını yapay zekâya verir |
+| `acik` | Sen istersen tarihi geçmiş planları listeler |
 
-| Claude ile sınav, her mesaj bir kez soruldu | Önceki kurallar | Bu sürüm |
-|---|---|---|
-| Laf arasında söylenen 12 bilgiden kaydedilen | 6 | 11 |
-| Kaydedilmemesi gereken 24 mesajdan kaydedilen | 0 | 0 |
-| 22 gerçek arama sorusundan doğru dosyası ilk 5 sonuçta çıkan | 15 | 17 |
+Yapay zekânın uyduğu kuralların tamamı [KURALLAR.md](sablon/KURALLAR.md) dosyasında.
 
-Bu sayıları okurken şunları bilin:
+## Ne kadar iyi çalışıyor?
 
-- Kurallar ve arama geliştirilirken bu soruların bir kısmına bakıldı. Hiç bakılmamış 8 ekli soruda kazanç 6'dan 7'ye çıkmakla sınırlı kaldı.
-- Aynı 12 bilgide Codex önceki kurallarla da hepsini kaydediyordu; yeni kurallar ona bir şey katmadı ve 12 gereksiz mesajdan birini kaydetti.
-- Daha zor bir sınavda, eski sohbetlerde gerçekten kaçırılmış 32 bilginin 14'ü için kayıt yapıldı; kaydın doğruluğu ayrıca puanlanmadı. Aynı sınavda 20 sıradan mesajın 4'ü de gereksiz yere kaydedildi.
+Kusursuz değil. Laf arasında söylenen 12 bilgiden 11'ini yazdı, ama daha zor bir sınavda 32 bilginin yalnız 14'ünü yakaladı. En büyük eksiği bu: sıradan bir cümlede geçen bilgiyi kaçırabiliyor. Nasıl ölçüldüğü ve sınırları [OLCUM.md](OLCUM.md) dosyasında.
 
-Laf arasında söylenen sıradan bilgiyi kaçırmak sistemin bilinen en büyük zayıflığıdır.
-
-Temel fikir yeni değildir; yapay zekâya kalıcı bellek veren başka araçlar da vardır. Vakanüvis'in farkı kaydın okunabilir düz metin olması, geçmişin kancalarla korunması ve Türkçe aramadır.
-
-## Testler
-
-190 test vardır ve hepsi uydurma örnek kayıtla çalışır.
+macOS'ta denendi, Linux'ta denenmedi, Windows'ta çalışmaz. 190 testi çalıştırmak için:
 
 ```sh
 for t in acik ara kart kaydet koruma; do python3 -m unittest discover araclar/test/$t; done
 ```
+
+## In English
+
+Vakanüvis ("court chronicler") keeps a personal record for you while you talk to Claude Code or Codex. It writes down your decisions, preferences and project status in plain Markdown, so the next session picks up where you left off. Git hooks reject any commit that deletes or rewrites past days. No database, no dependencies. The rules and tool messages are in Turkish.
 
 ## Lisans
 
