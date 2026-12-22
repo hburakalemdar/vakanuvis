@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """kur: şablondan yeni bir kayıt klasörü açar, git deposunu ve koruma kancalarını kurar.
 
-Kullanım: ./kur [KLASÖR] [--ornek]
+Kullanım: ./kur [KLASÖR] [--ornek] [--ayri-kanca]
+          ./kur --guncelle [KLASÖR]
   KLASÖR   varsayılan ~/Vakanuvis; yoksa açılır, içi doluysa hiçbir şeye dokunulmaz
   --ornek  uydurma bir kişinin (Deniz) kaydıyla doldurur; sistemi denemek için
+  --ayri-kanca  git'te bütün depolar için ortak bir kanca klasörü ayarlıysa bu depoya kendi klasörünü verir
+  --guncelle  kurulu kayıttaki araçları bu depodakilerle değiştirir; kayıtlara ve KURALLAR.md'ye dokunmaz
 
 Yapay zekâ aracının ayar dosyalarına yazmaz; eklenecek satırları ekrana basar.
 """
@@ -12,14 +15,22 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 BURASI = os.path.dirname(os.path.abspath(__file__))
+
+
+SECENEKLER = ('--ornek', '--ayri-kanca', '--guncelle')
+
+
+class Hata(Exception):
+    pass
 
 
 def git(klasor, *argv):
     r = subprocess.run(['git', '-C', klasor, *argv], capture_output=True, text=True)
     if r.returncode:
-        raise SystemExit(f"kur: git {argv[0]} yapılamadı; {klasor} yarım kaldı.\n{r.stderr.strip()}")
+        raise Hata(f'git {argv[0]} yapılamadı.\n{r.stderr.strip()}')
 
 
 def kisalt(yol):
@@ -27,27 +38,43 @@ def kisalt(yol):
     return '~' + yol[len(ev):] if yol.startswith(ev + os.sep) else yol
 
 
-def main(argv):
-    if '-h' in argv or '--help' in argv:
-        print(__doc__)
-        return 0
-    ornek = '--ornek' in argv
-    kalan = [a for a in argv if a != '--ornek']
-    if len(kalan) > 1 or any(a.startswith('-') for a in kalan):
-        print(__doc__, file=sys.stderr)
-        return 2
-    hedef = os.path.abspath(os.path.expanduser(kalan[0] if kalan else '~/Vakanuvis'))
-    if os.path.lexists(hedef) and (not os.path.isdir(hedef) or os.listdir(hedef)):
-        print(f'kur: {hedef} zaten var ve boş değil; dokunulmadı.', file=sys.stderr)
-        return 1
+def engel(ortak_sorun=True):
+    """Kuruluma başlamadan bilinen engel; yoksa None. Yarım klasör bırakmamak için önceden bakılır."""
+    if os.name == 'nt':
+        return 'Windows desteklenmiyor. WSL içinde çalıştır.'
+    with tempfile.TemporaryDirectory() as bos:  # kimlik ve kanca ayarı bu deponun değil, kullanıcının ayarından okunsun
+        git(bos, 'init', '-q')
+        for kim in ('GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'):
+            if subprocess.run(['git', '-C', bos, 'var', kim], capture_output=True).returncode:
+                return ('git kimliği ayarlı değil; önce şunları yaz:\n'
+                        '  git config --global user.name "Ad"\n  git config --global user.email "e-posta"')
+        ortak = subprocess.run(['git', '-C', bos, 'config', '--get', 'core.hooksPath'], capture_output=True, text=True).stdout.strip()
+        if ortak and ortak_sorun:
+            return (f'git ayarında bütün depolar için ortak bir kanca klasörü var (core.hooksPath = {ortak}).\n'
+                    'Koruma kancaları oraya yazılsa başka depolarda da çalışırdı. Bu depoya kendi kanca klasörünü vermek için\n'
+                    'komutu --ayri-kanca ile çalıştır; ortak kancalar o zaman bu depoda çalışmaz.')
+    return None
+
+
+def araclari_kopyala(hedef):
+    shutil.copytree(os.path.join(BURASI, 'araclar'), os.path.join(hedef, 'araclar'), dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('test', '__pycache__'))
+
+
+def kancalari_kur(hedef):
+    r = subprocess.run([sys.executable, os.path.join(hedef, 'araclar', 'koruma'), 'kur', hedef], capture_output=True, text=True)
+    if r.returncode:
+        raise Hata(f'kancalar kurulamadı.\n{r.stderr.strip()}')
+
+
+def doldur(hedef, ornek, ayri_kanca):
     shutil.copytree(os.path.join(BURASI, 'sablon'), hedef, dirs_exist_ok=True)
     if ornek:
         shutil.copytree(os.path.join(BURASI, 'ornek'), hedef, dirs_exist_ok=True)
     for klasor, _, adlar in os.walk(hedef):  # .gitkeep yalnız boş klasörü git'te tutmak içindir
         if '.gitkeep' in adlar and len(os.listdir(klasor)) > 1:
             os.remove(os.path.join(klasor, '.gitkeep'))
-    shutil.copytree(os.path.join(BURASI, 'araclar'), os.path.join(hedef, 'araclar'),
-                    ignore=shutil.ignore_patterns('test', '__pycache__'))
+    araclari_kopyala(hedef)
     for ad in ('BASLANGIC.md', 'KURALLAR.md'):  # kayıt başka projedeki oturumdan da okunur: yol açık yazılmalı
         yol = os.path.join(hedef, ad)
         with open(yol, encoding='utf-8') as f:
@@ -57,19 +84,61 @@ def main(argv):
     with open(os.path.join(hedef, '.gitignore'), 'w', encoding='utf-8') as f:
         f.write('.DS_Store\n__pycache__/\n')
     git(hedef, 'init', '-q', '-b', 'main')
+    if ayri_kanca:
+        git(hedef, 'config', 'core.hooksPath', '.git/hooks')
     git(hedef, 'add', '-A')
     git(hedef, 'commit', '-q', '-m', 'Kayıt klasörünü kur')
-    r = subprocess.run([sys.executable, os.path.join(hedef, 'araclar', 'koruma'), 'kur', hedef], capture_output=True, text=True)
-    if r.returncode:
-        print(f'kur: kancalar kurulamadı.\n{r.stderr.strip()}', file=sys.stderr)
+    kancalari_kur(hedef)
+
+
+def guncelle(hedef):
+    if not all(os.path.exists(os.path.join(hedef, x)) for x in ('araclar/koruma', 'KURALLAR.md', '.git')):
+        raise Hata(f'{hedef} kurulu bir kayıt klasörü değil.')
+    araclari_kopyala(hedef)
+    kancalari_kur(hedef)
+    git(hedef, 'add', '--', 'araclar')
+    if subprocess.run(['git', '-C', hedef, 'diff', '--cached', '--quiet', '--', 'araclar']).returncode == 0:
+        print(f'Araçlar zaten güncel: {hedef}')
+        return
+    git(hedef, 'commit', '-q', '-m', 'Araçları güncelle', '--', 'araclar')
+    print(f'Araçlar güncellendi: {hedef}\nUzak depo varsa sonraki kayıtla birlikte gönderilir. KURALLAR.md değiştirilmedi; '
+          f'yeni kurallar: {os.path.join(BURASI, "sablon", "KURALLAR.md")}')
+
+
+def main(argv):
+    if '-h' in argv or '--help' in argv:
+        print(__doc__)
+        return 0
+    ornek, ayri_kanca, yenile = (x in argv for x in SECENEKLER)
+    kalan = [a for a in argv if a not in SECENEKLER]
+    if len(kalan) > 1 or yenile and (ornek or ayri_kanca) or any(a.startswith('-') for a in kalan):
+        print(__doc__, file=sys.stderr)
+        return 2
+    hedef = os.path.abspath(os.path.expanduser(kalan[0] if kalan else '~/Vakanuvis'))
+    neden = engel(ortak_sorun=not (ayri_kanca or yenile))  # güncellemede kurulu deponun kendi ayarına koruma bakar
+    if neden:
+        print(f'kur: {neden}\nHiçbir şey kurulmadı.', file=sys.stderr)
+        return 1
+    if yenile:
+        guncelle(hedef)
+        return 0
+    if os.path.lexists(hedef) and (not os.path.isdir(hedef) or os.listdir(hedef)):
+        print(f'kur: {hedef} zaten var ve boş değil; dokunulmadı.', file=sys.stderr)
+        return 1
+    try:
+        doldur(hedef, ornek, ayri_kanca)
+    except (Hata, OSError) as e:
+        shutil.rmtree(hedef, ignore_errors=True)  # baştan boştu ya da yoktu: içindeki her şeyi bu komut yazdı
+        print(f'kur: {e}\nYarım kalan klasör kaldırıldı: {hedef}', file=sys.stderr)
         return 1
     kanca = {'hooks': {'SessionStart': [{'matcher': 'startup|clear|compact', 'hooks': [
         {'type': 'command', 'command': f'"{os.path.join(hedef, "araclar", "kart")}"'}]}]}}
+    ithal = hedef.replace(' ', '\\ ')  # Claude Code yolu ilk boşlukta keser
     print(f'''Kuruldu: {hedef}
 
 1. Yapay zekânın her oturumda okuduğu kural dosyasına şunu ekle.
    Claude Code (~/.claude/CLAUDE.md):
-     @{hedef}/BASLANGIC.md
+     @{ithal}/BASLANGIC.md
    Codex (~/.codex/AGENTS.md):
      Oturum başında {hedef}/BASLANGIC.md dosyasını oku ve oradaki kurallara uy.
 
@@ -84,4 +153,7 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Hata as e:
+        sys.exit(f'kur: {e}')
