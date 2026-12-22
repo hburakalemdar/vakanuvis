@@ -1,5 +1,7 @@
 # Vakanüvis
 
+**Türkçe** | [English](README.en.md)
+
 **Claude Code ve Codex için kalıcı kişisel kayıt.**
 
 Vakanüvis, sohbet sırasında verilen kararları, tercihleri ve projelerin son durumunu düz Markdown dosyalarına yazar. Yeni açılan sohbet bu kayıtları okur ve kalınan yerden devam eder.
@@ -101,10 +103,6 @@ Araçların 190 testi var:
 ```sh
 for t in acik ara kart kaydet koruma; do python3 -m unittest discover araclar/test/$t; done
 ```
-
-## English
-
-Vakanüvis ("court chronicler") is a persistent personal record for Claude Code and Codex. Decisions, preferences and project status are written to plain Markdown during the conversation, and the next session picks up from there. Git hooks reject any commit that deletes or rewrites past days. No database, no dependencies. The rules and tool messages are in Turkish.
 
 ## Lisans
 
