@@ -1,0 +1,3 @@
+- 2026-03-08 · Çarşamba 17:30-19:00 kısa bisiklet sürüşü eklendi · Sadece hafta sonu binince bacaklar toparlanamıyordu
+- 2026-03-16 · Cuma 09:00-14:00 kütüphane vardiyası Perşembe 13:00-18:00 oldu · Cuma gününü kişisel projelere ve dinlenmeye ayırmak için
+- 2026-03-22 · İtalyanca konuşma pratiği Pazar 11:00-12:00 saatinden Cumartesi 10:00-11:00 saatine alındı · Pazar uzun bisiklet sürüşüyle aynı güne gelince odak düştüğü için

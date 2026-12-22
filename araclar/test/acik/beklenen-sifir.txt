@@ -1,0 +1,18 @@
+# beklenen-sifir.txt — beklenen.txt ile aynı veri, sıfır noktası veri/sifir-noktasi (2026-10-03).
+# 10-03'ten önceki tarihli planlar düşer: 09-28:13 (09-29), 09-28:15 (09-30); tarihsiz 09-30:9 yazıldığı gün 09-30 → düşer.
+# 09-28:14 (en son tarihi 10-03, önce değil) kalır. Kapanış BICIM'leri ve kalan 13 kalem beklenen.txt'deki gibi: 16 − 3 = 13.
+acik: 13 kalem
+ILGILI gunler/2026-09-28.md:14 · 2026-10-03 · 50 gün · spor  ⇢ gunler/2026-10-04.md:1 "haftanın son yüzme seansı tamamlandı, kırk havuz boyu yüzüldü ve yarısında pale…"
+BICIM  gunler/2026-10-02.md:3 · 2026-10-03 · ingilizce · kapanışı geçersiz ⇢ gunler/2026-10-13.md:2 · "plan 2026-10-03 · ingilizce · kelime kartları konularına göre kutulara ayrılaca…"
+ILGILI gunler/2026-10-02.md:4 · 2026-10-03 · 50 gün · spor  ⇢ gunler/2026-10-04.md:2 "nefes düzeninin oturduğunu yazdırdı → alanlar/spor/kayit/2026-10.md"
+PLAN   gunler/2026-10-05.md:9 · 2026-10-05 · 48 gün · oyun · "Deniz satranç turnuvasının ikinci turuna katılacak. Eşleşme listesi akşam açıkl…"
+BICIM  gunler/2026-10-09.md:2 · kapanış · gunler/2026-10-05.md:8 plan satırı değil · "sonuç · gunler/2026-10-05.md:8 · plan 2026-10-05 oyun · olmadı"
+BICIM  gunler/2026-10-13.md:2 · kapanış · konu tutmuyor (spor ≠ ingilizce) · "sonuç · gunler/2026-10-02.md:3 · plan 2026-10-03 spor · oldu"
+PLAN   gunler/2026-11-02.md:1 · 2026-11-03 · 19 gün · yazilim · "proje raporu teslim edilecek"
+ILGILI gunler/2026-11-05.md:2 · 2026-11-06 · 16 gün · tarim  ⇢ gunler/2026-11-08.md:11 "fideler dikildi"
+       + gunler/2026-11-05.md:3 · 2026-11-07 · 15 gün · aynı kayıt
+BICIM  gunler/2026-11-11.md:1 · tarih okunamadı · okul · "plan 2026-11-31 · okul · tarihi yanlış yazılmış plan"
+ILGILI gunler/2026-11-15.md:1 · 2026-11-18 · 4 gün · kariyer  ⇢ gunler/2026-11-22.md:13 "arşiv eğitiminin katılım belgesi geldi, dosyaya eklendi → alanlar/kariyer/durum…"
+ILGILI gunler/2026-11-12.md:2 · 2026-11-19 · 3 gün · okul  ⇢ gunler/2026-11-22.md:12 "MAT101 matris konusu bitti, alıştırma kâğıdı hocaya bırakıldı → alanlar/okul/ma…"
+ILGILI gunler/2026-11-16.md:1 · 2026-11-20 · 2 gün · bütçe  ⇢ gunler/2026-11-21.md:3 "planlama toplantısı yapıldı, tablo güncellendi"
+PLAN   gunler/2026-11-16.md:2 · 2026-11-21 · 1 gün · konusuz · "Deniz arayacak"

@@ -1,0 +1,5 @@
+- 2026-03-02 · Az araçla başlayan iş daha kolay sürer; fazlalığı sonradan eklemek her zaman mümkün.
+- 2026-03-08 · Çamur aceleyi sevmez; hızlı kuruyan kap fırında çatlar.
+- 2026-03-13 · Yeni bir dilde ilk rahatlık, bilmediğin kelimeyi başka kelimelerle anlatabildiğin gün gelir.
+- 2026-03-19 · Yokuşun başında küçük vitese geçen, tepede nefesini korur.
+- 2026-03-27 · İyi düzenlenmiş bir raf, aranan kitaptan çok unutulmuş kitabı buldurur.

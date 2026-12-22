@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""araclar/acik: tarihi geçmiş, kapanmamış planlar. Salt okunur; hiçbir şey yazmaz.
+
+Girdi: <kayitlar>/gunler/YYYY-MM-DD.md, sıfır noktası dosyası, defterdeki `ilgili-değil` satırları (yalnız
+`YYYY-MM-DD.md` adlı defter dosyaları; `BICIM.md` gibi biçim notu okunmaz).
+Çıktı: ilk satır her zaman `acik: N kalem` ya da `acik: HATA <neden>`; sonra tek liste, plan tarihine göre en eski önce.
+Aynı ilgili kaydı gösteren planlar tek kalemdir: en eski plan başta, ötekiler altında `       + <yer> · … · aynı kayıt`.
+Konusu çıkarılamayan plan `konusuz` diye gösterilir ve kapanışı `plan <tarih> konusuz` ile yazılır.
+Tarihi gelmemiş planlar listelenmez.
+
+Seçenekler: --bugun YYYY-MM-DD · --kok KLASOR · --sifir-noktasi YOL · --defter KLASOR
+"""
+import datetime
+import glob
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _turkce import katla  # noqa: E402
+
+KOK = os.path.dirname(os.path.abspath(__file__))
+VARSAYILAN = {
+    'kayitlar': os.path.dirname(KOK),
+    'sifir': os.path.join(KOK, 'sifir-noktasi'),
+    'defter': os.path.join(KOK, 'defter'),
+}
+AYRAC = ' · '
+SINIR = 4000
+ALINTI = 80
+ILGILI_GUN = 14
+
+GUN_ADI = re.compile(r'^(\d{4}-\d{2}-\d{2})\.md$')
+PLAN_BAS = re.compile(r'^plan(?!\w)')
+PLAN_TARIH = re.compile(r'^plan\s+(\d{4}-\d{2}-\d{2}(?:(?:/|,\s*)(?:\d{4}-\d{2}-\d{2}|\d{2}))*)(?![\d/-])', re.I)
+ISO = re.compile(r'\d{4}-\d{2}-\d{2}')
+KONU_YALIN = re.compile(r'^[\w-]+$')
+KONU_IKI_NOKTA = re.compile(r'^([\w-]+):(?:\s|$)')
+REF = re.compile(r'^(gunler/\d{4}-\d{2}-\d{2}\.md):(\d+)$')
+KAPANIS_PLAN = re.compile(r'^plan (\d{4}-\d{2}-\d{2}|tarihsiz) (\S+)$')
+SONUC_DEGER = re.compile(r'^(?:(?:oldu|olmadı)(?!\w)|ertelendi, tarih yok$|ertelendi → (\S+)$)')
+KAPANDI_DEGER = re.compile(r'^(?:boş ver \(kullanıcı\)$|sıfır noktası$|yeniden yazıldı → (\S+)$)')
+
+
+class Hata(Exception):
+    pass
+
+
+def govde(satir):
+    return satir[2:] if satir.startswith('- ') else satir
+
+
+def parcalar(satir):
+    return govde(satir).split(AYRAC)
+
+
+def tarih_oku(s):
+    try:
+        return datetime.date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def konu_parcasi(parca):
+    """`konu ·` ya da `konu:` biçimindeki parçadan konu; yoksa None."""
+    p = parca.strip()
+    if KONU_YALIN.match(p):
+        return p
+    m = KONU_IKI_NOKTA.match(p)
+    return m.group(1) if m else None
+
+
+def ilk_kelime(parca):
+    kelimeler = parca.split()
+    if not kelimeler:
+        return ''
+    return re.sub(r'^[^\w-]+|[^\w-]+$', '', kelimeler[0])
+
+
+def alinti(metin):
+    metin = metin.strip()
+    return '"' + (metin if len(metin) <= ALINTI else metin[:ALINTI - 1] + '…') + '"'
+
+
+def plan_parcasi(p):
+    """Satırın plan parçasının sırası; plan satırı değilse None. `plan` satır başında ya da ` · `'dan sonra."""
+    for i, x in enumerate(p):
+        if PLAN_BAS.match(katla(x)):
+            return i
+    return None
+
+
+def satir_turu(satir):
+    """'baslik' | 'belirtildi' | 'kapanis' | 'plan' | 'diger'."""
+    if satir.startswith('#'):
+        return 'baslik'
+    p = [katla(x).strip() for x in parcalar(satir)]
+    if any(re.match(r'^belirtildi(?!\w)', x) for x in p):
+        return 'belirtildi'
+    if p[0] in ('sonuç', 'kapandı'):
+        return 'kapanis'
+    if plan_parcasi(parcalar(satir)) is not None:
+        return 'plan'
+    return 'diger'
+
+
+def plan_coz(satir):
+    """(tarih | None, tarih_etiketi, konu, kalan_metin). tarih_etiketi: tarih ISO'su, 'tarihsiz' ya da 'tarih okunamadı'."""
+    return plan_coz_tam(satir)[:4]
+
+
+def plan_gunleri(ham):
+    """Tarih ifadesinin günleri, [(baş, son)] aralık listesi; okunamazsa None. Her tarih tek gündür: virgül de, kısa
+    gün yazımı da (`2026-09-29/30` = 29 ve 30) ayrı gün sayar. Kesintisiz aralık yalnız iki tam tarih arasındaki `/`
+    (`2026-12-28/2027-01-05`). Kısa gün önceki tarihten büyük olmalı (`2026-11-30/02` okunamaz: ay değişimi
+    bilinmez); tam tarihli aralığın sonu başından büyük olmalı."""
+    ogeler = re.split(r'(/|,\s*)', ham)
+    araliklar, onceki, onceki_tam, son_tam = [], None, False, None
+    for i in range(0, len(ogeler), 2):
+        t, ayrac = ogeler[i], ogeler[i - 1] if i else None
+        tam = bool(ISO.fullmatch(t))
+        if tam:
+            son_tam, d = t, tarih_oku(t)
+        else:
+            d = tarih_oku(son_tam[:8] + t) if son_tam else None
+            if d is not None and onceki is not None and d <= onceki:
+                d = None
+        if d is None:
+            return None
+        if ayrac == '/' and tam and onceki_tam:
+            if d <= onceki:
+                return None
+            araliklar[-1] = (araliklar[-1][0], d)
+        else:
+            araliklar.append((d, d))
+        onceki, onceki_tam = d, tam
+    return araliklar
+
+
+def plan_coz_tam(satir):
+    """plan_coz + (ilk tarih | None, ham tarih ifadesi, günler [(baş, son)] | None). Çok tarihli planda
+    (`2026-09-29/30, 2026-10-03`) tarih en geç, ilk en erken tarihtir; günler plan_gunleri'nin dönüşüdür; ham ifade
+    satırdaki gibidir (`tarih` okunamadıysa ilk, ham ve günler None)."""
+    p = parcalar(satir)
+    k = plan_parcasi(p)
+    ps = p[k]
+    m = PLAN_TARIH.match(ps)
+    tarih, etiket, kalan_plan, en_erken, ham, gunler = None, 'tarihsiz', '', None, None, None
+    if m:
+        ham = m.group(1)
+        gunler = plan_gunleri(ham)
+        if gunler:
+            tarih, en_erken = max(s for _, s in gunler), min(b for b, _ in gunler)
+            etiket = tarih.isoformat()
+        else:
+            etiket, ham = 'tarih okunamadı', None
+        kalan_plan = ps[m.end():].lstrip(' :')
+    elif re.match(r'^plan\s+\d', ps):
+        etiket = 'tarih okunamadı'
+    # konu: önceki ya da sonraki ilk `konu ·`/`konu:` parçası; yoksa sonraki parçanın ilk kelimesi; yoksa boş
+    konu, konu_sonraki = None, False
+    if k > 0:
+        konu = konu_parcasi(p[k - 1])
+    if konu is None and k + 1 < len(p):
+        konu = konu_parcasi(p[k + 1])
+        konu_sonraki = konu is not None
+    if konu is None and k + 1 < len(p):
+        konu = ilk_kelime(p[k + 1])
+    konu = katla(konu or '')
+    if konu == 'plan':
+        konu = ''
+    # alıntı metni: tarihten sonrası; konu parçası ayrıca yazıldığı için çıkarılır
+    sonra = p[k + 1:]
+    if konu_sonraki:
+        ilk = sonra[0].strip()
+        ilk = ilk[len(ilk.split(':', 1)[0]) + 1:].strip() if ':' in ilk and KONU_IKI_NOKTA.match(ilk) else ''
+        sonra = ([ilk] if ilk else []) + sonra[1:]
+    kalan = AYRAC.join(x for x in [kalan_plan] + sonra if x.strip())
+    return tarih, etiket, konu, kalan, en_erken, ham, gunler
+
+
+def aday_konu(satir):
+    p = parcalar(satir)
+    if len(p) > 1 and KONU_YALIN.match(p[0].strip()):
+        return katla(p[0].strip()), AYRAC.join(p[1:])
+    m = KONU_IKI_NOKTA.match(p[0].strip())
+    if m:
+        return katla(m.group(1)), AYRAC.join([p[0].strip()[len(m.group(1)) + 1:].strip()] + p[1:])
+    return '', govde(satir)
+
+
+def oku_gunler(kayitlar):
+    klasor = os.path.join(kayitlar, 'gunler')
+    if not os.path.isdir(klasor):
+        raise Hata(f'gunler klasörü yok: {klasor}')
+    satirlar = []  # (gun_tarihi, dosya, no, satir)
+    for yol in sorted(glob.glob(os.path.join(klasor, '*.md'))):
+        m = GUN_ADI.match(os.path.basename(yol))
+        if not m or tarih_oku(m.group(1)) is None:
+            continue
+        gun = tarih_oku(m.group(1))
+        try:
+            with open(yol, encoding='utf-8') as f:
+                icerik = f.read().split('\n')
+        except (OSError, UnicodeDecodeError) as e:
+            raise Hata(f'okunamadı: gunler/{os.path.basename(yol)} ({e.__class__.__name__})')
+        if icerik and icerik[-1] == '':
+            icerik.pop()
+        for no, s in enumerate(icerik, 1):
+            satirlar.append((gun, f'gunler/{os.path.basename(yol)}', no, s.rstrip('\r')))
+    return satirlar
+
+
+def oku_sifir(yol):
+    if not os.path.exists(yol):
+        return None
+    try:
+        with open(yol, encoding='utf-8') as f:
+            metin = f.read().strip()
+    except (OSError, UnicodeDecodeError) as e:
+        raise Hata(f'sıfır noktası okunamadı ({e.__class__.__name__})')
+    t = tarih_oku(metin) if ISO.fullmatch(metin) else None
+    if t is None:
+        raise Hata(f'sıfır noktası tek ISO tarih değil: {metin[:40]!r}')
+    return t
+
+
+def oku_ilgili_degil(klasor):
+    red = set()
+    if not os.path.isdir(klasor):
+        return red
+    for yol in sorted(glob.glob(os.path.join(klasor, '*.md'))):
+        if not GUN_ADI.match(os.path.basename(yol)):
+            continue  # yalnız YYYY-MM-DD.md; biçim notu (BICIM.md) okunmaz
+        try:
+            with open(yol, encoding='utf-8') as f:
+                for s in f:
+                    p = [x.strip() for x in govde(s.rstrip('\n')).split(AYRAC)]
+                    if len(p) == 4 and katla(p[1]) == 'ilgili-değil':
+                        red.add((ref_yalin(p[2]), ref_yalin(p[3])))
+        except (OSError, UnicodeDecodeError) as e:
+            raise Hata(f'defter okunamadı: {os.path.basename(yol)} ({e.__class__.__name__})')
+    return red
+
+
+def kisa_kok():
+    """Kayıt klasörü, `kur`un kurallara yazdığı biçimde: ev klasörünün altındaysa `~/…`."""
+    kok, ev = os.path.realpath(os.path.dirname(KOK)), os.path.realpath(os.path.expanduser('~'))
+    return '~' + kok[len(ev):] if kok.startswith(ev + os.sep) else kok
+
+
+def ref_yalin(r):
+    r = r.strip().strip('`')
+    for on in (kisa_kok() + '/', os.path.dirname(KOK) + '/', '~/Vakanuvis/'):
+        if r.startswith(on):
+            r = r[len(on):]
+    return r
+
+
+def planlar_ve_kapanis(satirlar):
+    """Bütün plan satırları ve kapanış durumları (tek tanım; hesapla kullanır).
+    Dönüş: (planlar {(dosya, no): plan}, turler, kapanış BICIM kalemleri). Plan: kapali (geçerli kapanışı var),
+    bozuk (tarihi ya da konusu tutmayan kapanışın yeri), tarih (en geç), ilk (en erken), ham (tarih ifadesi)."""
+    yerler = {(d, n): (g, s) for g, d, n, s in satirlar}
+    turler = {(d, n): satir_turu(s) for g, d, n, s in satirlar}
+    planlar = {}
+    for g, d, n, s in satirlar:
+        if turler[(d, n)] == 'plan':
+            tarih, etiket, konu, kalan, ilk, ham, gunler = plan_coz_tam(s)
+            planlar[(d, n)] = {'gun': g, 'dosya': d, 'no': n, 'satir': s, 'tarih': tarih, 'etiket': etiket,
+                               'konu': konu, 'kalan': kalan, 'kapali': False, 'bozuk': None, 'ilk': ilk, 'ham': ham,
+                               'gunler': gunler}
+    kalemler = []
+
+    def bicim_kapanis(g, d, n, s, neden, hedef=None):
+        # hedef: tarihi ya da konusu tutmayan kapanışın planı; plan sonradan geçerli kapanışla kapanırsa bu kalem düşer
+        kalemler.append({'tur': 'BICIM', 'sira': g, 'yer': f'{d}:{n}', 'gecersiz_hedef': hedef,
+                         'metin': f'BICIM  {d}:{n} · kapanış · {neden} · {alinti(govde(s))}'})
+
+    def hedef_plan(ref):
+        m = REF.match(ref)
+        return planlar.get((m.group(1), int(m.group(2)))) if m else None
+
+    for g, d, n, s in satirlar:
+        if turler[(d, n)] != 'kapanis':
+            continue
+        p = [x.strip() for x in parcalar(s)]
+        tur = katla(p[0])
+        if len(p) < 4:
+            bicim_kapanis(g, d, n, s, 'biçim okunamadı')
+            continue
+        ref, ifade, deger = ref_yalin(p[1]), p[2], AYRAC.join(p[3:])
+        mr, mi = REF.match(ref), KAPANIS_PLAN.match(ifade)
+        if not mr or not mi:
+            bicim_kapanis(g, d, n, s, 'biçim okunamadı')
+            continue
+        hedef = planlar.get((mr.group(1), int(mr.group(2))))
+        if hedef is None:
+            bicim_kapanis(g, d, n, s, f'{ref} plan satırı değil' if (mr.group(1), int(mr.group(2))) in yerler
+                          else f'{ref} yok')
+            continue
+        h_tarih = hedef['tarih'].isoformat() if hedef['tarih'] else 'tarihsiz'
+        neden = None
+        if mi.group(1) != h_tarih:
+            neden = f'tarih tutmuyor ({mi.group(1)} ≠ {h_tarih})'
+        elif katla(mi.group(2)) != (hedef['konu'] or 'konusuz'):
+            neden = f'konu tutmuyor ({katla(mi.group(2))} ≠ {hedef["konu"] or "konusuz"})'
+        else:
+            dm = (SONUC_DEGER if tur == 'sonuç' else KAPANDI_DEGER).match(deger)
+            if not dm:
+                neden = f'{tur} değeri tanınmadı'
+            elif tur == 'sonuç' and h_tarih == 'tarihsiz':
+                neden = 'tarihsiz plan sonuç ile değil kapandı ile kapanır'
+            elif dm.group(1) is not None and hedef_plan(ref_yalin(dm.group(1))) is None:
+                neden = f'→ {dm.group(1)} plan satırı değil'
+        if neden:
+            tutmuyor = neden.startswith(('tarih tutmuyor', 'konu tutmuyor'))
+            bicim_kapanis(g, d, n, s, neden, hedef if tutmuyor else None)
+            if tutmuyor:
+                hedef['bozuk'] = hedef['bozuk'] or f'{d}:{n}'
+        else:
+            hedef['kapali'] = True
+
+    # geçerli kapanışı olan planın geçersiz kapanış satırları ayrı kalem olmaz (sıra fark etmez)
+    kalemler[:] = [k for k in kalemler if not (k.get('gecersiz_hedef') and k['gecersiz_hedef']['kapali'])]
+    return planlar, turler, kalemler
+
+
+def hesapla(satirlar, bugun, sifir, red):
+    planlar, turler, kalemler = planlar_ve_kapanis(satirlar)
+
+    for pl in planlar.values():
+        degerlendirme = pl['tarih'] or pl['gun']
+        if sifir is not None and degerlendirme < sifir:
+            continue
+        yer = f"{pl['dosya']}:{pl['no']}"
+        konu = pl['konu'] or 'konusuz'
+        if pl['bozuk'] and not pl['kapali']:
+            kalemler.append({'tur': 'BICIM', 'sira': degerlendirme, 'yer': yer,
+                             'metin': f"BICIM  {yer} · {pl['etiket']} · {konu} · kapanışı geçersiz ⇢ {pl['bozuk']} · "
+                                      f"{alinti(govde(pl['satir']))}"})
+            continue
+        if pl['kapali']:
+            continue
+        if pl['tarih'] is None:
+            kalemler.append({'tur': 'BICIM', 'sira': degerlendirme, 'yer': yer,
+                             'metin': f"BICIM  {yer} · {pl['etiket']} · {konu} · {alinti(govde(pl['satir']))}"})
+            continue
+        if pl['tarih'] >= bugun:
+            continue
+        gun = (bugun - pl['tarih']).days
+        aday = None
+        if pl['konu']:
+            for g, d, n, s in satirlar:
+                if (g, d, n) <= (pl['gun'], pl['dosya'], pl['no']) or turler[(d, n)] != 'diger':
+                    continue
+                if not (pl['tarih'] <= g <= pl['tarih'] + datetime.timedelta(days=ILGILI_GUN)):
+                    continue
+                ak, ametin = aday_konu(s)
+                if ak != pl['konu'] or (yer, f'{d}:{n}') in red:
+                    continue
+                aday = (f'{d}:{n}', ametin)
+                break
+        if aday:
+            kalemler.append({'tur': 'ILGILI', 'sira': pl['tarih'], 'yer': yer, 'aday': aday[0], 'gun': gun,
+                             'etiket': pl['etiket'],
+                             'metin': f"ILGILI {yer} · {pl['etiket']} · {gun} gün · {konu}  ⇢ {aday[0]} {alinti(aday[1])}"})
+        else:
+            kalemler.append({'tur': 'PLAN', 'sira': pl['tarih'], 'yer': yer,
+                             'metin': f"PLAN   {yer} · {pl['etiket']} · {gun} gün · {konu} · {alinti(pl['kalan'])}"})
+
+    def anahtar(k):
+        d, n = k['yer'].rsplit(':', 1)
+        return (k['sira'], d, int(n))
+    kalemler.sort(key=anahtar)
+    # aynı ilgili kaydı gösteren planlar tek kalem: en eski plan başta, ötekiler altında `+` satırıyla
+    birlesik, bas = [], {}
+    for k in kalemler:
+        if k['tur'] == 'ILGILI' and k['aday'] in bas:
+            b = bas[k['aday']]
+            b['metin'] += f"\n       + {k['yer']} · {k['etiket']} · {k['gun']} gün · aynı kayıt"
+            continue
+        if k['tur'] == 'ILGILI':
+            bas[k['aday']] = k
+        birlesik.append(k)
+    return birlesik
+
+
+def bicimle(kalemler):
+    bas = f'acik: {len(kalemler)} kalem'
+    satirlar = [bas]
+    uzunluk = len(bas)
+    for i, k in enumerate(kalemler):
+        kalan = len(kalemler) - i - 1
+        ek = len(k['metin']) + 1
+        son = len(f'\n… {kalan} kalem daha') if kalan else 0
+        if uzunluk + ek + son > SINIR:
+            satirlar.append(f'… {len(kalemler) - i} kalem daha')
+            break
+        satirlar.append(k['metin'])
+        uzunluk += ek
+    return '\n'.join(satirlar)
+
+
+def secenekler(argv):
+    s = {'bugun': None, 'kayitlar': VARSAYILAN['kayitlar'], 'sifir': VARSAYILAN['sifir'], 'defter': VARSAYILAN['defter']}
+    adlar = {'--bugun': 'bugun', '--kok': 'kayitlar', '--sifir-noktasi': 'sifir', '--defter': 'defter'}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        ad, _, deger = a.partition('=')
+        if ad not in adlar:
+            raise Hata(f'bilinmeyen seçenek: {a}')
+        if not _:
+            i += 1
+            if i >= len(argv):
+                raise Hata(f'{ad} değer ister')
+            deger = argv[i]
+        s[adlar[ad]] = deger
+        i += 1
+    if s['bugun'] is None:
+        s['bugun'] = datetime.date.today()
+    else:
+        t = tarih_oku(s['bugun']) if ISO.fullmatch(s['bugun']) else None
+        if t is None:
+            raise Hata(f'--bugun YYYY-MM-DD olmalı: {s["bugun"]}')
+        s['bugun'] = t
+    for k in ('kayitlar', 'sifir', 'defter'):
+        s[k] = os.path.expanduser(s[k])
+    return s
+
+
+def main(argv):
+    s = secenekler(argv)
+    satirlar = oku_gunler(s['kayitlar'])
+    sifir = oku_sifir(s['sifir'])
+    red = oku_ilgili_degil(s['defter'])
+    return bicimle(hesapla(satirlar, s['bugun'], sifir, red))
+
+
+if __name__ == '__main__':
+    try:
+        cikti = main(sys.argv[1:])
+    except Hata as e:
+        print(f'acik: HATA {e}')
+        sys.exit(2)
+    except BaseException as e:  # çökse bile ilk satır basılır
+        print(f'acik: HATA beklenmeyen {e.__class__.__name__}: {str(e)[:200]}')
+        sys.exit(2)
+    print(cikti)

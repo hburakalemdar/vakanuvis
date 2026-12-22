@@ -1,0 +1,46 @@
+# beklenen.txt — araclar/acik --bugun 2026-11-22, veri/gunler + veri/ek, defter veri/defter, sıfır noktası YOK.
+# Elle sayım (çıktıdan önce, plan plan; '#' ile başlayan satırlar karşılaştırmaya girmez):
+# veri/gunler içindeki 11 plan satırı:
+#  09-28:13 plan 09-29, konu ilk kelimeden "İngilizce"→ingilizce; pencere 09-29..10-13, ilk ingilizce satırı 09-29:4 → ILGILI 54 gün
+#  09-28:14 plan 09-29/30, 10-03 → en son 10-03; ilk spor satırı (10-03 ve sonrası) 10-04:1 → ILGILI 50 gün
+#  09-28:15 plan 09-30; 09-29:1 tarihten önce, ilk aday 10-02:6 → ILGILI 53 gün
+#  09-30:9 tarihsiz (site) → BICIM, sıra 09-30
+#  10-01:4 tarihsiz (dukkan) → ek 10-13:1 "kapandı · plan tarihsiz dukkan · boş ver (kullanıcı)" ile kapalı, listede yok
+#  10-02:3 plan 10-03 ingilizce → ek 10-13:2 konusu "spor" yazılmış sonuç: plan BICIM (kapanışı geçersiz) + kapanış BICIM
+#  10-02:4 plan 10-03 spor → defterde 10-04:1 ilgili-değil, sıradaki aday 10-04:2 → ILGILI 50 gün
+#  10-02:25 plan 10-04 spor → ek 10-09:1 "boş ver (kullanıcı)" ile kapalı
+#  10-05:9 plan 10-05 oyun → ek 10-09:2 satırı kaymış sonuç (:8'i gösteriyor, plan satırı değil) → kapanış BICIM, plan açık;
+#          ek 10-08:2 ve 10-24:1 eski "belirtildi" satırları yok sayılır (ne kapatır ne aday olur ne BICIM) → PLAN 48 gün
+#  10-07:3 plan 10-07 ingilizce → ek 10-08:1 "ertelendi, tarih yok" ile kapalı
+#  11-13:5 plan 11-16 gezi → ek 11-17:1 geçerli "sonuç · … · oldu" ile kapalı
+# veri/ek planları:
+#  11-02:1 plan 11-03 yazilim; 11-20:1 "yazılım" hem başka yazım hem 17 gün sonra → bilinen sınır, PLAN 19 gün
+#  11-10:1 plan 11-12 okul → 11-12:1 "ertelendi → gunler/2026-11-12.md:2" ile kapalı (hedef plan satırı)
+#  11-11:1 plan 2026-11-31 (geçersiz tarih) → BICIM "tarih okunamadı", sıra dosya günü 11-11
+#  11-12:2 plan 11-19 okul (ertelenen yeni plan) → ilk okul adayı 11-22:12 → ILGILI 3 gün
+#  11-15:1 "- " ile başlamayan plan 11-18 kariyer → aday 11-22:13 → ILGILI 4 gün
+#  11-16:1 plan 11-20, konu ilk kelimeden ("Bütçe") → aday 11-21:3 ("planlama" plan satırı değil) → ILGILI 2 gün
+#  11-16:2 konusu boş plan 11-21 → ILGILI aranmaz → PLAN 1 gün, "konusuz"
+#  11-21:1 plan 11-30 (gelecek), 11-21:2 plan 11-22 (bugün) → listelenmez
+#  11-05:2 plan 11-06 tarim ve 11-05:3 plan 11-07 tarim aynı adayı (11-08:11) gösterir → tek ILGILI kalem, ikincisi `+` satırı (16 ve 15 gün)
+#  11-05:4 konusu boş plan 11-06 → ek 11-08:12 "kapandı · … · plan 2026-11-06 konusuz · boş ver (kullanıcı)" ile kapalı
+# Kapanış BICIM'leri kendi dosya günüyle sıralanır: 10-09:2, 10-13:2.
+# Toplam: ILGILI 8 kalem (biri iki planlı) + PLAN 3 + BICIM 5 = 16. Sıra: plan tarihi, eşitlikte dosya ve satır.
+acik: 16 kalem
+ILGILI gunler/2026-09-28.md:13 · 2026-09-29 · 54 gün · ingilizce  ⇢ gunler/2026-09-29.md:4 "okuma parçalarının ilk ikisi bitti, bilinmeyen kelimeler listeye alındı ve kart…"
+ILGILI gunler/2026-09-28.md:15 · 2026-09-30 · 53 gün · spor  ⇢ gunler/2026-10-02.md:6 "havuzun yeni dolap kilidi alındı, eski kilidin anahtarı görevliye geri verildi …"
+BICIM  gunler/2026-09-30.md:9 · tarihsiz · site · "site · plan (bir ara) · kişisel sayfadaki eski yazılar gözden geçirilecek, bağl…"
+ILGILI gunler/2026-09-28.md:14 · 2026-10-03 · 50 gün · spor  ⇢ gunler/2026-10-04.md:1 "haftanın son yüzme seansı tamamlandı, kırk havuz boyu yüzüldü ve yarısında pale…"
+BICIM  gunler/2026-10-02.md:3 · 2026-10-03 · ingilizce · kapanışı geçersiz ⇢ gunler/2026-10-13.md:2 · "plan 2026-10-03 · ingilizce · kelime kartları konularına göre kutulara ayrılaca…"
+ILGILI gunler/2026-10-02.md:4 · 2026-10-03 · 50 gün · spor  ⇢ gunler/2026-10-04.md:2 "nefes düzeninin oturduğunu yazdırdı → alanlar/spor/kayit/2026-10.md"
+PLAN   gunler/2026-10-05.md:9 · 2026-10-05 · 48 gün · oyun · "Deniz satranç turnuvasının ikinci turuna katılacak. Eşleşme listesi akşam açıkl…"
+BICIM  gunler/2026-10-09.md:2 · kapanış · gunler/2026-10-05.md:8 plan satırı değil · "sonuç · gunler/2026-10-05.md:8 · plan 2026-10-05 oyun · olmadı"
+BICIM  gunler/2026-10-13.md:2 · kapanış · konu tutmuyor (spor ≠ ingilizce) · "sonuç · gunler/2026-10-02.md:3 · plan 2026-10-03 spor · oldu"
+PLAN   gunler/2026-11-02.md:1 · 2026-11-03 · 19 gün · yazilim · "proje raporu teslim edilecek"
+ILGILI gunler/2026-11-05.md:2 · 2026-11-06 · 16 gün · tarim  ⇢ gunler/2026-11-08.md:11 "fideler dikildi"
+       + gunler/2026-11-05.md:3 · 2026-11-07 · 15 gün · aynı kayıt
+BICIM  gunler/2026-11-11.md:1 · tarih okunamadı · okul · "plan 2026-11-31 · okul · tarihi yanlış yazılmış plan"
+ILGILI gunler/2026-11-15.md:1 · 2026-11-18 · 4 gün · kariyer  ⇢ gunler/2026-11-22.md:13 "arşiv eğitiminin katılım belgesi geldi, dosyaya eklendi → alanlar/kariyer/durum…"
+ILGILI gunler/2026-11-12.md:2 · 2026-11-19 · 3 gün · okul  ⇢ gunler/2026-11-22.md:12 "MAT101 matris konusu bitti, alıştırma kâğıdı hocaya bırakıldı → alanlar/okul/ma…"
+ILGILI gunler/2026-11-16.md:1 · 2026-11-20 · 2 gün · bütçe  ⇢ gunler/2026-11-21.md:3 "planlama toplantısı yapıldı, tablo güncellendi"
+PLAN   gunler/2026-11-16.md:2 · 2026-11-21 · 1 gün · konusuz · "Deniz arayacak"

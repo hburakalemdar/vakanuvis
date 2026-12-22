@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""araclar/kaydet: kayda yazmanın git adımları.
+
+Kullanım: kaydet <yollar> -m "mesaj" [--kok KLASOR]
+  1. Önceki çağrıdan gönderilmemiş commit kaldıysa önce onu göndermeyi dener.
+  2. Yalnız verilen yolları ekler ve commit eder (add -- <yollar>, commit -m … -- <yollar>).
+  3. pull --rebase --autostash; çakışmada eklemeli dosyada iki tarafın satırını tutar, çözemezse
+     rebase --abort yapar ve durur (commit yerelde kalır).
+  4. push; sonunda `git log @{u}..HEAD` boş mu bakar.
+Kanca reddederse mesajı olduğu gibi gösterir; --no-verify kullanmaz. Mesaj kancaya olduğu gibi gider
+(`Kullanıcı istedi:` dahil). Yollar kayıt köküne göre ya da tam yol olarak verilir.
+
+Çıkış: 0 tamam · 1 commit reddedildi ya da yapılamadı · 2 kullanım hatası · 3 rebase çözülemedi (commit yerelde)
+       · 4 push olmadı (commit yerelde) · 5 gönderildi ama başka oturumun commit edilmemiş değişikliği stash'te kaldı
+Yol olarak yalnız dosya verilir (klasör ve desen kabul edilmez); birden çok -m paragraf olarak birleşir.
+"""
+import fcntl
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+
+BURASI = os.path.dirname(os.path.abspath(__file__))
+
+
+def koruma_modulu():
+    yukleyici = importlib.machinery.SourceFileLoader('koruma_betigi', os.path.join(BURASI, 'koruma'))
+    spec = importlib.util.spec_from_loader('koruma_betigi', yukleyici)
+    mod = importlib.util.module_from_spec(spec)
+    yukleyici.exec_module(mod)
+    return mod
+
+
+class Depo:
+    def __init__(self, kok):
+        self.kok = kok
+
+    def git(self, *argv, ortam=None):
+        # --literal-pathspecs: yol desen gibi açılmaz; LC_ALL=C: mesajlar tanınabilsin; surrogateescape: UTF-8 olmayan bayt bozulmaz
+        r = subprocess.run(['git', '--literal-pathspecs', '-C', self.kok, *argv], capture_output=True,
+                           encoding='utf-8', errors='surrogateescape',
+                           env={**os.environ, 'LC_ALL': 'C', **(ortam or {})})
+        return r.returncode, r.stdout, r.stderr
+
+    def git_ham(self, *argv):
+        r = subprocess.run(['git', '--literal-pathspecs', '-C', self.kok, *argv], capture_output=True)
+        return r.returncode, r.stdout
+
+    def goster(self, cikti):
+        for parca in cikti[1:]:
+            if parca.strip():
+                print(parca.rstrip('\n'), file=sys.stderr)
+
+    def bekleyen(self):
+        """Gönderilmemiş commit satırları; üst dal yoksa None."""
+        kod, out, _ = self.git('log', '--oneline', '@{u}..HEAD')
+        return None if kod else [s for s in out.splitlines() if s]
+
+    def _git_yolu(self, ad):
+        _, yol, _ = self.git('rev-parse', '--git-path', ad)
+        yol = yol.strip()
+        return yol if os.path.isabs(yol) else os.path.join(self.kok, yol)
+
+    def rebase_suruyor(self):
+        return any(os.path.isdir(self._git_yolu(ad)) for ad in ('rebase-merge', 'rebase-apply'))
+
+    def merge_suruyor(self):
+        return os.path.exists(self._git_yolu('MERGE_HEAD'))
+
+
+def secenekler(argv):
+    yollar, mesaj, kayitlar = [], None, os.path.dirname(BURASI)
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ('-m', '--kok'):
+            i += 1
+            if i >= len(argv):
+                raise ValueError(f'{a} değer ister')
+            if a == '-m':
+                mesaj = argv[i] if mesaj is None else mesaj + '\n\n' + argv[i]
+            else:
+                kayitlar = os.path.expanduser(argv[i])
+        elif a.startswith('-') and a != '--':
+            raise ValueError(f'bilinmeyen seçenek: {a}')
+        elif a != '--':
+            yollar.append(a)
+        i += 1
+    if not yollar or not mesaj or not mesaj.strip():
+        raise ValueError('en az bir yol ve -m "mesaj" gerekir')
+    kok = os.path.realpath(kayitlar)
+    goreli = []
+    for y in yollar:
+        tam = os.path.realpath(os.path.expanduser(y)) if os.path.isabs(os.path.expanduser(y)) \
+            else os.path.realpath(os.path.join(kok, y))
+        if not (tam + os.sep).startswith(kok + os.sep) or tam == kok:
+            raise ValueError(f'yol kayıt klasörünün dışında: {y}')
+        if os.path.isdir(tam):
+            raise ValueError(f'klasör verilemez, dosyaları tek tek yaz (başka oturumun değişikliği karışmasın): {y}')
+        goreli.append(os.path.relpath(tam, kok))
+    return goreli, mesaj, kok
+
+
+def cakismayi_coz(depo, eklemeli_mi):
+    """Rebase çakışmasında eklemeli dosyalarda iki tarafın satırını tutar. Çözüldüyse True."""
+    _, out, _ = depo.git('diff', '--name-only', '--diff-filter=U', '-z')
+    dosyalar = [d for d in out.split('\0') if d]
+    if not dosyalar:
+        return False
+    for d in dosyalar:
+        if not eklemeli_mi(d):
+            print(f'kaydet: {d} eklemeli dosya değil, çakışma kendiliğinden çözülmez.', file=sys.stderr)
+            return False
+    for d in dosyalar:
+        asama = {}
+        for n in (1, 2, 3):  # bayt olarak okunur, yalnız \n'de bölünür: satırların baytı değişmez
+            kod, icerik = depo.git_ham('show', f':{n}:{d}')
+            asama[n] = icerik if kod == 0 else None
+        if asama[2] is None or asama[3] is None:
+            print(f'kaydet: {d} bir tarafta silinmiş, çakışma kendiliğinden çözülmez.', file=sys.stderr)
+            return False
+        if b'\0' in asama[2] or b'\0' in asama[3]:
+            print(f'kaydet: {d} metin dosyası değil, çakışma kendiliğinden çözülmez.', file=sys.stderr)
+            return False
+
+        def bol(b):
+            s = b.split(b'\n')
+            if s and s[-1] == b'':
+                s.pop()
+            return s
+        taban = asama[1] or b''
+        uzak, bizim = asama[2], asama[3]  # rebase'de 2 = üzerine binilen (uzak), 3 = taşınan commit (bizim)
+        ts, us, bs = bol(taban), bol(uzak), bol(bizim)
+        if us[:len(ts)] != ts or bs[:len(ts)] != ts:
+            print(f'kaydet: {d} iki tarafta da yalnız sona eklenmemiş, çakışma kendiliğinden çözülmez.',
+                  file=sys.stderr)
+            return False
+        ek = bs[len(ts):]
+        # Aynı metinli iki satır iki ayrı olay olabilir, ikisi de kalır. Tek istisna: dosyayı iki taraf da yeni
+        # açtıysa bizim `# başlık` satırımız yazılmaz (uzakta aynısı varsa yinelenir, yoksa dosyanın ortasına düşerdi).
+        atlanan = 0
+        if not ts and ek and ek[0].startswith(b'#'):
+            print(f"kaydet: {d} iki tarafta da yeni açılmış; bizim başlık satırı ({ek[0].decode('utf-8', 'replace')}) "
+                  f'yazılmadı, öteki satırların hepsi tutuldu.', file=sys.stderr)
+            ek, atlanan = ek[1:], 1
+        # Kendi satırlarımızın numarası kayar: bu commit'in o satırlara verdiği `dosya:N` atıfları yeni numaraya çevrilir
+        kayma = len(us) - len(ts) - atlanan
+        if kayma and ek:
+            def cevir(m):
+                n = int(m.group(1))
+                return m.group(0) if n <= len(ts) else d.encode() + b':' + str(n + kayma).encode()
+            desen = re.compile(re.escape(d.encode()) + rb':(\d+)(?!\d)')
+            yeni_ek = [desen.sub(cevir, s) for s in ek]
+            print(f'kaydet: {d} içinde bu commit\'in satırları {kayma} satır aşağı kaydı '
+                  f'({len(ts) + atlanan + 1}. satır artık {len(us) + 1}.)'
+                  + ('; aynı dosyadaki dosya:satır atıfları yeni numaraya çevrildi' if yeni_ek != ek else '')
+                  + '. Başka yerde (defter, başka dosya) bu satırlara atıf yazdıysan numarayı düzelt.', file=sys.stderr)
+            ek = yeni_ek
+        sonuc = us + ek
+        with open(os.path.join(depo.kok, d), 'wb') as f:
+            f.write(b'\n'.join(sonuc) + b'\n')
+        kod, _, err = depo.git('add', '--', d)
+        if kod:
+            print(err, file=sys.stderr)
+            return False
+    return True
+
+
+def main(argv):
+    try:
+        yollar, mesaj, kok = secenekler(argv)
+    except ValueError as e:
+        print(f'kaydet: {e}\n{__doc__}', file=sys.stderr)
+        return 2
+    depo = Depo(kok)
+    if depo.git('rev-parse', '--git-dir')[0]:
+        print(f'kaydet: git deposu değil: {kok}', file=sys.stderr)
+        return 2
+    # aynı anda tek çağrı: ikinci çağrı birincinin rebase'ine karışmasın
+    kilit = open(depo._git_yolu('kaydet.kilit'), 'w')
+    fcntl.flock(kilit, fcntl.LOCK_EX)
+    main.kilit = kilit  # süreç bitene dek açık kalır
+    if depo.rebase_suruyor():
+        print('kaydet: depoda süren ya da yarım kalmış bir rebase var. Senin başlatmadığın rebase\'i abort etme; '
+              "biraz sonra yeniden dene, sürüyorsa kullanıcıya bildir. Hiçbir şey yapılmadı.", file=sys.stderr)
+        return 3
+    if depo.merge_suruyor():
+        print('kaydet: depoda yarım kalmış merge var (MERGE_HEAD); önce o çözülmeli. Hiçbir şey yapılmadı.',
+              file=sys.stderr)
+        return 3
+    if depo.git('ls-files', '-u')[1].strip():
+        print('kaydet: depoda çözülmemiş çakışma var (git -C … status; büyük olasılıkla geri yüklenemeyen bir stash). '
+              "Hiçbir şey yapılmadı; kullanıcıya bildir.", file=sys.stderr)
+        return 3
+    for y in yollar:
+        try:
+            with open(os.path.join(kok, y), encoding='utf-8', errors='replace') as f:
+                isaretli = any(s.startswith(('<<<<<<< ', '>>>>>>> ')) for s in f)
+        except OSError:
+            isaretli = False
+        if isaretli:
+            print(f'kaydet: {y} içinde çakışma işareti (<<<<<<< / >>>>>>>) var; commit atılmadı. Dosyayı düzelt.',
+                  file=sys.stderr)
+            return 1
+    eklemeli_mi = koruma_modulu().eklemeli_mi
+
+    # 1. önceki çağrıdan kalan commit
+    onceki = depo.bekleyen()
+    if onceki:
+        print(f'kaydet: önceki çağrıdan {len(onceki)} gönderilmemiş commit var, önce o deneniyor.', file=sys.stderr)
+        depo.git('push')  # olmazsa aşağıdaki pull + push yeniden dener
+
+    # 2. yalnız verilen yollar
+    r = depo.git('add', '--', *yollar)
+    if r[0]:
+        depo.goster(r)
+        print('kaydet: add yapılamadı; commit atılmadı.', file=sys.stderr)
+        return 1
+    if depo.git('diff', '--cached', '--quiet', 'HEAD', '--', *yollar)[0] == 0:
+        print('kaydet: verilen yollarda değişiklik yok; commit atılmadı.', file=sys.stderr)
+        yeni_commit = False
+    else:
+        r = depo.git('commit', '-m', mesaj, '--', *yollar)
+        if r[0]:
+            depo.goster(r)
+            depo.git('reset', '-q', '--', *yollar)  # reddedilen değişiklik indekste kalmasın; çalışma ağacına dokunmaz
+            print('kaydet: commit atılmadı (yukarıdaki mesaja bak; --no-verify kullanma). Dosyalardaki değişikliğin '
+                  'yerinde duruyor.', file=sys.stderr)
+            return 1
+        depo.goster((0, '', r[2]))  # kanca uyarıları
+        yeni_commit = True
+
+    if depo.bekleyen() is None and not yeni_commit:
+        return 0
+    if depo.bekleyen() is None:
+        print('kaydet: dalın üst dalı (upstream) yok; commit yerelde, push yapılmadı.', file=sys.stderr)
+        return 4
+
+    # 3. pull --rebase --autostash
+    r = depo.git('pull', '--rebase', '--autostash')
+    while r[0] and depo.rebase_suruyor():
+        try:
+            cozuldu = cakismayi_coz(depo, eklemeli_mi)
+        except Exception as e:  # yarım rebase bırakma
+            print(f'kaydet: çakışma çözülürken hata ({e.__class__.__name__}: {str(e)[:200]})', file=sys.stderr)
+            cozuldu = False
+        if not cozuldu:
+            depo.goster(r)
+            depo.git('rebase', '--abort')
+            print('kaydet: rebase çakışması çözülemedi, rebase --abort yapıldı. Commit yerelde duruyor; '
+                  'hiçbir satır silinmedi. Çakışan dosyayı elle birleştirip yeniden çağır ya da kullanıcıya bildir.',
+                  file=sys.stderr)
+            return 3
+        r = depo.git('rebase', '--continue', ortam={'GIT_EDITOR': 'true'})
+    if r[0]:
+        depo.goster(r)
+        print('kaydet: pull yapılamadı (ağ ya da başka hata)'
+              + ('; commit yerelde duruyor, sonraki çağrı yeniden dener.' if depo.bekleyen() else '.'), file=sys.stderr)
+        return 4
+    stash_kaldi = 'autostash resulted in conflicts' in (r[1] + r[2])
+    stash_mesaji = ''
+    if stash_kaldi:
+        depo.goster(r)
+        _, liste, _ = depo.git('stash', 'list', '-n', '1')
+        stash_mesaji = ('kaydet: commit edilmemiş başka bir değişiklik uzaktan gelenle çakıştı ve geri yüklenemedi. '
+                        f"Değişiklik kaybolmadı, stash'te duruyor: {liste.strip()}\n"
+                        '  Çalışma ağacında çakışma işaretleri olabilir (git -C … status). O değişiklik başka oturumunsa '
+                        "dokunma, kullanıcıya bildir.")
+
+    # 4. push ve doğrulama
+    r = depo.git('push')
+    if r[0]:
+        depo.goster(r)
+    kalan = depo.bekleyen()
+    if kalan:
+        print(f'kaydet: push olmadı, {len(kalan)} commit yerelde duruyor:', file=sys.stderr)
+        for s in kalan:
+            print('  ' + s, file=sys.stderr)
+        print('  Kanca reddettiyse mesajı yukarıda; --no-verify kullanma. Ağ hatasıysa sonraki çağrı yeniden dener.',
+              file=sys.stderr)
+        if stash_kaldi:
+            print(stash_mesaji, file=sys.stderr)
+        return 4
+    if stash_kaldi:
+        print('kaydet: commit gönderildi (@{u}..HEAD boş), AMA:\n' + stash_mesaji, file=sys.stderr)
+        return 5
+    print('kaydet: tamam' + ('' if yeni_commit else ' (yeni commit yok)') + '; @{u}..HEAD boş.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

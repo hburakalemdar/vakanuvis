@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+"""araclar/koruma: kayıt deposunun git kancalarının gövdesi. Hiçbir dosyayı değiştirmez.
+
+Kullanım (kancalar yalnız bunu çağırır):
+  koruma pre-commit              yeni gunler/ satırının biçimi (engeller) + uyarılar (engellemez)
+  koruma commit-msg <dosya>      eklemeli ve güncel dosya denetimi; `Kullanıcı istedi:` yolu mesajdan okunur
+  koruma pre-push <uzak> <adres> gönderilen aralıkta aynı denetimler (rebase ve --no-verify açığı)
+  koruma kur [<depo>]            üç kancayı <depo>/.git/hooks altına yazar (varsayılan: araclar/ klasörünün üstü); kendi yazdığı
+                                        eski kancayı günceller, yabancı kancaya dokunmaz
+
+Eklemeli dosyalar: gunler/, her degisiklikler.md, kayit/ (her derinlikte), defter.md, bekleyen.md.
+Kural: var olan eklemeli dosyanın eski hâli yeni hâlinin başı olmalıdır (yalnız sona ekleme). Yeni dosya serbest.
+
+Güncel dosyalar: alanlar/*/durum.md, projeler/*.md, fikirler/*.md, kökteki profil.md, program.md, BASLANGIC.md, KURALLAR.md;
+ayrıca ayrıntının taşındığı alanlar/*/gecmis.md ve proje-gecmisi.md.
+Kural: silinmez, adı değişmez, boşaltılmaz, tek commit'te metninin yarıdan fazlasını kaybetmez. Aynı commit'te başka bir
+kayıt .md dosyasına aynen eklenen satır kayıp sayılmaz.
+"""
+import collections
+import datetime
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+import time
+
+BURASI = os.path.dirname(os.path.abspath(__file__))
+BOS_AGAC = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+SIFIR = re.compile(r'^0+$')
+ISTEK = 'Kullanıcı istedi:'
+GUN_DOSYA = re.compile(r'^gunler/(\d{4}-\d{2}-\d{2})\.md$')
+SINIRLAR = (
+    (re.compile(r'^BASLANGIC\.md$'), 15),
+    (re.compile(r'^KURALLAR\.md$'), 50),
+    (re.compile(r'^alanlar/[^/]+/durum\.md$'), 40),
+    (re.compile(r'^projeler/[^/]+\.md$'), 10),
+)
+KARAKTER_SINIRLARI = (
+    (re.compile(r'^alanlar/[^/]+/durum\.md$'), 5000),
+    (re.compile(r'^projeler/[^/]+\.md$'), 2500),
+)
+KOK, EV = os.path.realpath(os.path.dirname(BURASI)), os.path.realpath(os.path.expanduser('~'))
+KOKLER = '|'.join(re.escape(k + '/') for k in (os.path.dirname(BURASI), KOK, KOK.replace(EV, '~', 1) if KOK.startswith(EV + os.sep) else KOK, '~/Vakanuvis'))
+GUNCEL_YOL = re.compile(rf'(?<![\w/.-])(?:{KOKLER})?((?:alanlar|projeler|fikirler)/[\w./-]+\.md|(?:program|profil)\.md)')
+EN_COK_HEDEF = 20  # bir commit'te bakılan dosya; her biri bir git çağrısı
+YENI_SAYILIR = 600  # saniye; gösterilen dosya bundan kısa süre önce kaydedildiyse o olay için güncellenmiş sayılır
+TEK_SATIR = 600  # karakter; yalnız KARAKTER_SINIRLARI'ndaki dosyalarda
+GUNCEL = re.compile(r'^(?:alanlar/[^/]+/durum\.md|profil\.md|program\.md|fikirler/[^/]+\.md|projeler/[^/]+\.md)$')
+KORUNAN = re.compile(r'^(?:alanlar/[^/]+/(?:durum|gecmis)\.md|(?:projeler|fikirler)/[^/]+\.md|'
+                     r'(?:profil|program|proje-gecmisi|BASLANGIC|KURALLAR)\.md)$')
+KAYIP_ALT = 200  # karakter (boşluksuz); bundan az kayıpta yalnız fiilen boşalan dosya yakalanır
+OBEK = 3  # satırı değişen metinde art arda bu kadar kelime duruyorsa o kelimeler kalmış sayılır
+ORNEK = ('  doğru örnek: - konu · ne oldu → yol\n'
+         '  plan örneği: - plan 2026-12-01 · konu · …   (tarihsizse: - plan (ne zaman) · konu · …)\n'
+         "  bir ` · ` parçası 'plan' kelimesiyle başlıyorsa satır plan satırı sayılır; plan değilse parçayı başka kelimeyle başlat.")
+
+
+def acik_modulu():
+    """Plan satırı kuralı araclar/acik ile aynı koddan gelir (plan_parcasi, satir_turu, plan_coz)."""
+    yol = os.path.join(BURASI, 'acik')
+    yukleyici = importlib.machinery.SourceFileLoader('acik_betigi', yol)
+    spec = importlib.util.spec_from_loader('acik_betigi', yukleyici)
+    mod = importlib.util.module_from_spec(spec)
+    yukleyici.exec_module(mod)
+    return mod
+
+
+def eklemeli_mi(yol):
+    parcalar = yol.split('/')
+    ad = parcalar[-1]
+    return (parcalar[0] == 'gunler' or ad == 'degisiklikler.md' or 'kayit' in parcalar[:-1]
+            or yol in ('defter.md', 'bekleyen.md'))
+
+
+def git(*argv, girdi=None, kontrol=True):
+    r = subprocess.run(['git', *argv], capture_output=True, input=girdi)
+    if kontrol and r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(argv)}: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout
+
+
+def satirlar(veri):
+    s = veri.decode('utf-8', 'replace').split('\n')
+    if s and s[-1] == '':
+        s.pop()
+    return [x.rstrip('\r') for x in s]
+
+
+class Fark:
+    """Bir taban ağacı ile yeni durum (commit ya da indeks) arasındaki fark."""
+
+    def __init__(self, taban, yeni=None):
+        self.taban, self.yeni = taban, yeni  # yeni None ise indeks
+        hedef = ['--cached', taban] if yeni is None else [taban, yeni]
+        self.hedef = hedef
+        ham = git('diff', '--no-renames', '--name-status', '-z', *hedef).decode('utf-8', 'replace').split('\0')
+        self.dosyalar = [(ham[i], ham[i + 1]) for i in range(0, len(ham) - 1, 2)]  # (durum, yol)
+
+    def eski(self, yol):
+        return satirlar(git('show', f'{self.taban}:{yol}'))
+
+    def yeni_hal(self, yol):
+        return satirlar(git('show', f'{self.yeni or ""}:{yol}'))
+
+    def yeni_ham(self, yol):
+        return git('show', f'{self.yeni or ""}:{yol}')
+
+    def silinenler(self, yol):
+        """Bu farkta `yol` dosyasından çıkan satırlar (değişen satırın eski hâli dahil)."""
+        cikti = []
+        for s in git('diff', '--no-renames', '-U0', *self.hedef, '--', yol).decode('utf-8', 'replace').split('\n'):
+            if s.startswith('-') and not s.startswith('---'):
+                cikti.append(s[1:].rstrip('\r'))
+        return cikti
+
+    def yalniz_silme(self, yol, izinli):
+        """Eski hâlden `izinli` satırlar (Counter) çıkınca kalan, yeni hâlin başı mı: başka silme, değiştirme, araya ekleme yok."""
+        hak, kalan = collections.Counter(izinli), []
+        for s in self.eski(yol):
+            if hak[s] > 0:
+                hak[s] -= 1
+            else:
+                kalan.append(s)
+        var = any(y == yol and d != 'D' for d, y in self.dosyalar)
+        yeni = self.yeni_hal(yol) if var else []
+        return yeni[:len(kalan)] == kalan
+
+    def eklenenler(self, yol, durum):
+        """(satır no, metin) listesi: yeni hâlde eklenen satırlar."""
+        yeni = self.yeni_hal(yol)
+        if durum == 'A':
+            return list(enumerate(yeni, 1))
+        eski = self.eski(yol)
+        if yeni[:len(eski)] == eski:
+            return list(enumerate(yeni[len(eski):], len(eski) + 1))
+        hedef = ['--cached', self.taban] if self.yeni is None else [self.taban, self.yeni]
+        cikti, no = [], 0
+        for s in git('diff', '--no-renames', '-U0', *hedef, '--', yol).decode('utf-8', 'replace').split('\n'):
+            m = re.match(r'^@@ -\S+ \+(\d+)', s)
+            if m:
+                no = int(m.group(1))
+            elif s.startswith('+') and not s.startswith('+++'):
+                cikti.append((no, s[1:].rstrip('\r')))
+                no += 1
+        return cikti
+
+
+def eklemeli_ihlaller(fark):
+    """Eski hâli yeni hâlinin başı olmayan (ya da silinen) eklemeli dosyalar."""
+    kotu = []
+    for durum, yol in fark.dosyalar:
+        if not eklemeli_mi(yol) or durum == 'A':
+            continue
+        if durum == 'D':
+            kotu.append((yol, 'dosya silinmiş'))
+            continue
+        eski, yeni = fark.eski(yol), fark.yeni_hal(yol)
+        if yeni[:len(eski)] != eski:
+            n = next((i for i, (a, b) in enumerate(zip(eski, yeni), 1) if a != b), min(len(eski), len(yeni)) + 1)
+            kotu.append((yol, f'ilk fark {n}. satırda'))
+    return kotu
+
+
+def boy(kelimeler):
+    return sum(len(k) for k in kelimeler)
+
+
+def tasinan_satirlar(fark, yol):
+    """Bu farkta `yol` dışındaki kayıt .md dosyalarına eklenen satırlar. Dosyada önceden duran satır eklenmiş sayılmaz."""
+    cikti = set()
+    for durum, y in fark.dosyalar:
+        if durum == 'D' or y == yol or not y.endswith('.md') or y.startswith('araclar/'):
+            continue
+        yeni = collections.Counter(s.rstrip() for s in fark.yeni_hal(y))
+        if durum != 'A':
+            yeni -= collections.Counter(s.rstrip() for s in fark.eski(y))
+        cikti.update(yeni)
+    return cikti
+
+
+def kaybolan(eski, yeni, tasinan=()):
+    """Eski metnin yeni hâlde durmayan karakter sayısı (boşluksuz). Satırın yeri değişmişse, satır yeniden bölünmüşse ya da
+    uzun satırın bir parçası düzeltilmişse duran kısım kayıp sayılmaz. Öbekler yalnız eklenen satırlarda ve birer kez
+    aranır: kalan satırların benzer kalıbı (liste, tablo) silinen satırı duruyor göstermesin."""
+    onceki, duran = {s.rstrip() for s in eski}, {s.rstrip() for s in yeni}
+    eski = [s for s in eski if s.rstrip() not in duran]
+    ek = ' '.join(s for s in yeni if s.rstrip() not in onceki).split()
+    obekler = collections.Counter(tuple(ek[i:i + OBEK]) for i in range(len(ek) - OBEK + 1))
+    kelimeler = [(k, s.rstrip() in tasinan) for s in eski for k in s.split()]
+    kaldi = [tasindi for _, tasindi in kelimeler]
+    for i in range(len(kelimeler) - OBEK + 1):
+        obek = tuple(k for k, _ in kelimeler[i:i + OBEK])
+        if obekler[obek] > 0:
+            obekler[obek] -= 1
+            kaldi[i:i + OBEK] = [True] * OBEK
+    return boy(k for (k, _), var in zip(kelimeler, kaldi) if not var)
+
+
+def guncel_neden(fark, yol):
+    """Güncel dosya bu farkta silindiyse, boşaldıysa ya da yarıdan fazlasını kaybettiyse nedeni; yoksa None."""
+    durum = next((d for d, y in fark.dosyalar if y == yol), None)
+    if durum in (None, 'A'):
+        return None
+    if durum == 'D':
+        return 'dosya silinmiş ya da adı değişmiş'
+    eski, yeni = fark.eski(yol), fark.yeni_hal(yol)
+    once, sonra = boy(' '.join(eski).split()), boy(' '.join(yeni).split())
+    if once and not sonra:
+        return 'dosya boşaltılmış'
+
+    def asti(kayip):
+        return kayip * 2 > once and (kayip >= KAYIP_ALT or sonra * 10 < once)
+    if not asti(kaybolan(eski, yeni)):
+        return None
+    kayip = kaybolan(eski, yeni, tasinan_satirlar(fark, yol))  # öteki dosyalar yalnız gerekince okunur
+    return f'{once} karakterin {kayip} tanesi kaybolmuş, boşluk sayılmadan' if asti(kayip) else None
+
+
+def guncel_ihlaller(fark):
+    cikti = []
+    for _, yol in fark.dosyalar:
+        neden = guncel_neden(fark, yol) if KORUNAN.match(yol) else None
+        if neden:
+            cikti.append((yol, neden))
+    return cikti
+
+
+def gun_satiri_eklendi(fark, gun):
+    """O günün dosyasına biçimi düzgün (`- … · …`) en az bir satır eklenmiş mi; boş satır iz sayılmaz."""
+    hedef = f'gunler/{gun}.md'
+    return any(yol == hedef and any(s.startswith('- ') and ' · ' in s for _, s in fark.eklenenler(yol, durum))
+               for durum, yol in fark.dosyalar if durum in 'AM')
+
+
+def bicim_ihlalleri(fark):
+    """Yeni eklenen gunler/ satırlarında biçim hataları: (yol, no, neden, satır)."""
+    kotu = []
+    acik = None
+    for durum, yol in fark.dosyalar:
+        if durum not in 'AM' or not yol.startswith('gunler/'):
+            continue
+        m = GUN_DOSYA.match(yol)
+        try:
+            gun = datetime.date.fromisoformat(m.group(1)) if m else None
+        except ValueError:
+            gun = None
+        if gun is None:
+            if durum == 'A':  # araclar/acik böyle dosyayı hiç okumaz
+                kotu.append((yol, 0, 'gün dosyasının adı geçerli bir tarih olmalı (YYYY-AA-GG.md)', yol))
+            continue
+        try:
+            fark.yeni_ham(yol).decode('utf-8')
+        except UnicodeDecodeError:  # araclar/acik UTF-8 olmayan gün dosyasında bütün listeyi veremez
+            kotu.append((yol, 0, 'dosya UTF-8 değil', yol))
+            continue
+        acik = acik or acik_modulu()  # yalnız gün dosyası değişince yüklenir
+        for no, s in fark.eklenenler(yol, durum):
+            if not s.strip():
+                continue
+            if s.startswith('#'):
+                if not (durum == 'A' and no == 1):
+                    kotu.append((yol, no, 'başlık yalnız yeni dosyanın ilk satırı olabilir', s))
+                continue
+            if not s.startswith('- '):
+                kotu.append((yol, no, "satır '- ' ile başlamıyor", s))
+                continue
+            if acik.AYRAC not in s:
+                kotu.append((yol, no, "satırda ' · ' ayracı yok", s))
+                continue
+            tur = acik.satir_turu(s)
+            p = [x.strip() for x in acik.parcalar(s)]
+            if tur == 'kapanis':  # ilk parçası `sonuç`/`kapandı`: plan denetiminden muaf, ama kapanış biçiminde olmalı
+                if not (len(p) >= 4 and acik.REF.match(acik.ref_yalin(p[1])) and acik.KAPANIS_PLAN.match(p[2])):
+                    kotu.append((yol, no, "ilk parçası 'sonuç' ya da 'kapandı' olan satır kapanış satırıdır "
+                                          "(- sonuç · gunler/GGGG-AA-GG.md:N · plan <tarih> <konu> · oldu); "
+                                          "kapanış değilse satırı başka kelimeyle başlat", s))
+                continue
+            if acik.plan_parcasi(acik.parcalar(s)) is None:
+                continue
+            if tur != 'plan':  # ör. bir parçası `belirtildi` ile başlayan plan: araclar/acik onu hiç listelemez
+                kotu.append((yol, no, "plan satırında bir parça 'belirtildi' ile başlayamaz", s))
+                continue
+            parca = acik.parcalar(s)[acik.plan_parcasi(acik.parcalar(s))]
+            tarih = acik.plan_coz(s)[0]
+            if tarih is None and not acik.katla(parca).startswith('plan ('):
+                kotu.append((yol, no, "plan parçasında ISO tarih (YYYY-AA-GG) ya da 'plan (' yok", s))
+            elif tarih is not None and tarih < gun:
+                kotu.append((yol, no, f'plan tarihi ({tarih}) yazıldığı günden ({gun}) önce; yılı ve ayı denetle', s))
+    return kotu
+
+
+TASI = 'ayrıntıyı silme, aynen başka dosyaya taşı ve burada yolunu bırak'
+
+
+def eski_kalan(fark):
+    """Yeni gunler/ satırının `→` ardında gösterdiği, bu commit'te değişmeyen güncel dosyalar: (yol, satır no). Plan ve kapanış
+    satırı dosyayı değiştirmek zorunda değildir; az önce ayrı commit'le güncellenmiş dosya da sayılmaz."""
+    degisen, cikti, acik = {yol for _, yol in fark.dosyalar}, {}, None
+    for durum, yol in fark.dosyalar:
+        if durum not in 'AM' or not GUN_DOSYA.match(yol):
+            continue
+        acik = acik or acik_modulu()
+        for no, s in fark.eklenenler(yol, durum):
+            if '→' not in s or acik.satir_turu(s) in ('plan', 'kapanis'):
+                continue
+            for hedef in GUNCEL_YOL.findall(s.split('→', 1)[1]):
+                if GUNCEL.match(hedef) and hedef not in degisen:
+                    cikti.setdefault(hedef, no)
+    simdi = time.time()
+    return [(hedef, no) for hedef, no in list(cikti.items())[:EN_COK_HEDEF]
+            for son in [git('-c', 'log.showSignature=false', 'log', '-1', '--format=%ct', '--', hedef, kontrol=False).strip()]
+            if son and simdi - int(son) > YENI_SAYILIR]
+
+
+def az_once(yol):
+    return bool(git('-c', 'log.showSignature=false', 'log', '-1', f'--since={YENI_SAYILIR} seconds ago', '--format=%h', '--', yol,
+                    kontrol=False).strip())
+
+
+def gun_satiri_yeni(yollar):
+    """Bu dosyaları gösteren gunler/ satırları az önce ayrı commit'le mi yazıldı (eski_kalan uyarısına uyulmuş). Dosyanın kendisi
+    de az önce kaydedildiyse o satır önceki değişikliğindir, bunu karşılamaz."""
+    if any(az_once(y) for y in yollar):
+        return False
+    son = git('-c', 'log.showSignature=false', 'log', f'--since={YENI_SAYILIR} seconds ago', '-p', '-U0', '--format=', '--',
+              'gunler', kontrol=False).decode('utf-8', 'replace')
+    eklenen = '\n'.join(s for s in son.split('\n') if s.startswith('+- '))
+    return all(y in GUNCEL_YOL.findall(eklenen) for y in yollar)
+
+
+def uyarilar(fark):
+    cikti = [f'uyarı: gunler/ satırı ({no}. satır) {hedef} dosyasını gösteriyor ama o dosya bu kayıtta değişmedi; satır oradaki '
+             'bilgiyi eskitiyorsa şimdi düzeltip kaydet, eskitmiyorsa geç' for hedef, no in eski_kalan(fark)]
+    yollar = [yol for durum, yol in fark.dosyalar]
+    guncel = [y for y in yollar if GUNCEL.match(y)]
+    if guncel and not any(y.startswith('gunler/') for y in yollar) and not gun_satiri_yeni(guncel):
+        cikti.append('uyarı: güncel dosya değişti, gunler/ değişmedi; karar, kural, tamamlanma ya da başlangıçsa '
+                     'gunler/ satırı ekle')
+    for durum, yol in fark.dosyalar:
+        if durum == 'D':
+            continue
+        for desen, sinir in SINIRLAR:
+            if desen.match(yol):
+                n = len(fark.yeni_hal(yol))
+                if n > sinir:
+                    cikti.append(f'uyarı: {yol} {n}/{sinir} satır')
+        for desen, sinir in KARAKTER_SINIRLARI:
+            if desen.match(yol):
+                n = len(fark.yeni_ham(yol).decode('utf-8', 'replace'))
+                if n > sinir:
+                    cikti.append(f'uyarı: {yol} {n}/{sinir} karakter; {TASI}')
+                uzun = [(len(s), no) for no, s in enumerate(fark.yeni_hal(yol), 1) if len(s) > TEK_SATIR]
+                if uzun:
+                    n, no = max(uzun)
+                    cikti.append(f'uyarı: {yol} içinde {len(uzun)} satır {TEK_SATIR} karakterden uzun '
+                                 f'(en uzunu {no}. satır, {n}); {TASI}')
+    return cikti
+
+
+def ret_eklemeli(kotu):
+    for yol, ayrinti in kotu:
+        print(f'eklemeli dosya: {yol} içinde silinen/araya eklenen satır var. --no-verify kullanma, kullanıcıya bildir.'
+              f'\n  ({ayrinti}; eklemeli dosyaya yalnız son satırın ardına eklenir. Kullanıcının istediği silme: '
+              f'commit mesajı `{ISTEK}` ile başlar ve aynı commit o günün gunler/ dosyasına satır ekler.)',
+              file=sys.stderr)
+
+
+def ret_guncel(kotu):
+    for yol, neden in kotu:
+        print(f'güncel dosya: {yol} metnini kaybediyor ({neden}). --no-verify kullanma.', file=sys.stderr)
+    print('  Ayrıntıyı silme, taşı: satır aynı commit\'te başka bir kayıt .md dosyasına aynen eklenirse kayıp sayılmaz '
+          '(daha önce kopyalanmış satır sayılmaz).\n'
+          '  Gönderilmemiş kendi eklemeni geri alıyorsan --amend yerine `git reset --soft HEAD~1` yap, sonra yeniden kaydet.\n'
+          f'  Kullanıcının istediği silme: commit mesajı `{ISTEK}` ile başlar ve aynı commit o günün gunler/ dosyasına satır '
+          'ekler. İkisi de değilse kullanıcıya bildir.', file=sys.stderr)
+
+
+def ret_bicim(kotu):
+    for yol, no, neden, s in kotu:
+        print(f'gunler biçimi: {yol}' + (f':{no}' if no else '') + f' {neden}: {s[:120]}', file=sys.stderr)
+    print(ORNEK + '\n  --no-verify kullanma; satırı düzeltip yeniden dene.', file=sys.stderr)
+
+
+def taban_head():
+    r = subprocess.run(['git', 'rev-parse', '--verify', '-q', 'HEAD'], capture_output=True)
+    return 'HEAD' if r.returncode == 0 else BOS_AGAC
+
+
+def iz(olay):
+    yol = os.environ.get('VAKANUVIS_KORUMA_IZ')  # yalnız test ve ölçüm: hangi kanca çağrıldı
+    if yol:
+        with open(yol, 'a', encoding='utf-8') as f:
+            f.write(olay + '\n')
+
+
+def pre_commit():
+    iz('pre-commit')
+    fark = Fark(taban_head())
+    try:
+        for u in uyarilar(fark):
+            print(u, file=sys.stderr)
+    except Exception as e:  # uyarı kaydı hiçbir durumda durdurmaz; ret denetimleri aşağıda
+        try:
+            print(f'uyarı: uyarı denetimi çalışamadı ({e.__class__.__name__}: {str(e)[:200]})', file=sys.stderr)
+        except OSError:  # çıktıyı okuyan kapandı
+            os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
+    kotu = bicim_ihlalleri(fark)
+    if kotu:
+        ret_bicim(kotu)
+        return 1
+    return 0
+
+
+def commit_msg(dosya):
+    iz('commit-msg')
+    fark = Fark(taban_head())
+    kotu, guncel = eklemeli_ihlaller(fark), guncel_ihlaller(fark)
+    if not kotu and not guncel:
+        return 0
+    with open(dosya, encoding='utf-8', errors='replace') as f:
+        mesaj = f.read()
+    bugun = datetime.date.today().isoformat()
+    istek = mesaj.startswith(ISTEK)
+    gun_var = istek and gun_satiri_eklendi(fark, bugun)
+    if gun_var:  # push'taki kuralla aynı: eklemeli dosyada yalnız silme geçer
+        guncel = []
+        kotu = [(yol, a) for yol, a in kotu if not fark.yalniz_silme(yol, fark.silinenler(yol))]
+        if not kotu:
+            return 0
+    ret_eklemeli(kotu)
+    if guncel:
+        ret_guncel(guncel)
+    if istek and not gun_var:
+        print(f'  `{ISTEK}` var ama bu commit gunler/{bugun}.md dosyasına satır eklemiyor.', file=sys.stderr)
+    elif istek:
+        print(f'  `{ISTEK}` yalnız satır silmeye izin verir; satır değiştirme ve araya ekleme geçmez. '
+              'Düzeltmeyi sona `- düzeltme · …` satırı olarak ekle.', file=sys.stderr)
+    if subprocess.run(['git', 'rev-parse', '-q', '--verify', 'MERGE_HEAD'], capture_output=True).returncode == 0:
+        print('  Depoda merge sürüyor: bu depoda pull hep rebase iledir. `git merge --abort` yap, sonra '
+              'araclar/kaydet ile kaydet.', file=sys.stderr)
+    return 1
+
+
+def istek_farki(c):
+    """Commit `Kullanıcı istedi:` yolunun koşullarını sağlıyorsa kendi farkı, yoksa None."""
+    if not git('show', '-s', '--format=%B', c).decode('utf-8', 'replace').startswith(ISTEK):
+        return None
+    gun = git('show', '-s', '--format=%ad', '--date=short', c).decode().strip()
+    cf = Fark((ustler(c) or [BOS_AGAC])[0], c)
+    return cf if gun_satiri_eklendi(cf, gun) else None
+
+
+def ustler(c):
+    return git('rev-list', '--parents', '-n', '1', c).decode().split()[1:]
+
+
+def birlesmeden_geldi(ust, digerleri, yol):
+    """Merge commit'inde `ust` tarafına göre görünen kayıp, birleşen öteki dalın kendi commit'lerinden mi geliyor."""
+    for diger in digerleri:
+        ata = git('merge-base', ust, diger, kontrol=False).decode().strip()
+        if ata and guncel_neden(Fark(ata, diger), yol):
+            return True
+    return False
+
+
+def zorla_atilan(fark, aralik):
+    """Zorla push'ta (uzaktaki uç yerelin atası değil) atılan commit'ler aralıkta görünmez; bu yüzden uzağın net kaybına bakılır.
+    `Kullanıcı istedi:` commit'inin aynı dosyadaki kaybı izinlidir; ama silmeden önceki hâl uzaktaki metni zaten yitirmişse izin onu örtmez."""
+    kotu = guncel_ihlaller(fark)
+    if kotu:
+        izinli = [cf for c in git('rev-list', *aralik).decode().split() for cf in (istek_farki(c),) if cf]
+        kotu = [(yol, f'uzaktaki sürüme göre: {neden}') for yol, neden in kotu
+                if not any(guncel_neden(cf, yol) and guncel_neden(Fark(fark.taban, cf.taban), yol) is None for cf in izinli)]
+    return kotu
+
+
+def guncel_aralik(aralik, uc):
+    """Aralıktaki her commit kendi farkıyla denetlenir. Kayıp, `uc`a giden yolda o commit'ten türeyen bir commit'te
+    giderildiyse sayılmaz; paralel daldaki commit kaybı görmediği için ölçü olmaz. Başka bir uzak dalda zaten duran commit'e bakılmaz: o, gönderilirken denetlendi."""
+    commitler = git('rev-list', '--reverse', '--topo-order', *aralik, '--not', '--remotes').decode().split()
+    kotu = []
+    for i, c in enumerate(commitler):
+        u = ustler(c)
+        for ust in u:
+            ihlal = guncel_ihlaller(Fark(ust, c))
+            if not ihlal or istek_farki(c):
+                continue
+            torunlar = set(git('rev-list', '--ancestry-path', f'{c}..{uc}').decode().split())
+            sonraki = [s for s in commitler[i + 1:] if s in torunlar]
+            for yol, neden in ihlal:
+                if len(u) > 1 and birlesmeden_geldi(ust, [x for x in u if x != ust], yol):
+                    continue
+                if not any(guncel_neden(Fark(ust, s), yol) is None for s in sonraki):
+                    kotu.append((yol, f'{c[:7]}: {neden}'))
+    return kotu
+
+
+def pre_push(uzak):
+    iz('pre-push')
+    kod = 0
+    for satir in sys.stdin.read().splitlines():
+        p = satir.split()
+        if len(p) != 4:
+            continue
+        _, yerel, _, uzak_sha = p
+        if SIFIR.match(yerel):
+            continue  # dal silme: içerik gitmiyor
+        if SIFIR.match(uzak_sha):
+            # yeni dal: uzakta bilinen commit'lerle ortak ata; yoksa boş ağaç
+            bilinen = git('rev-list', yerel, '--not', '--remotes', kontrol=False).decode().split()
+            taban = BOS_AGAC
+            if bilinen:
+                ust = git('rev-list', '--parents', '-n', '1', bilinen[-1]).decode().split()[1:]
+                taban = ust[0] if ust else BOS_AGAC
+            else:
+                continue  # gönderilecek yeni commit yok
+            aralik = [f'{taban}..{yerel}'] if taban != BOS_AGAC else [yerel]
+        else:
+            if subprocess.run(['git', 'cat-file', '-e', f'{uzak_sha}^{{commit}}'], capture_output=True).returncode:
+                print('kayıt koruması: uzaktaki commit yerelde yok, gönderilen aralık denetlenemedi. '
+                      'Önce `git pull --rebase --autostash`, sonra yeniden push.', file=sys.stderr)
+                kod = 1
+                continue
+            taban, aralik = uzak_sha, [f'{uzak_sha}..{yerel}']
+        fark = Fark(taban, yerel)
+        kotu = eklemeli_ihlaller(fark)
+        if kotu:
+            # `Kullanıcı istedi:` commit'lerinin kendi farkında sildiği satırlar izinlidir; net farkta bundan fazlası kalamaz
+            izinli = collections.defaultdict(collections.Counter)
+            for c in git('rev-list', *aralik).decode().split():
+                cf = istek_farki(c)
+                for _, yol in cf.dosyalar if cf else ():
+                    izinli[yol].update(cf.silinenler(yol))
+            kalan = []
+            for yol, a in kotu:
+                if yol not in izinli or not fark.yalniz_silme(yol, izinli[yol]):
+                    kalan.append((yol, a))
+            kotu = kalan
+        if kotu:
+            ret_eklemeli(kotu)
+            kod = 1
+        # ortak ata yoksa (boş ya da yeni uzak) bütün geçmiş "yeni" görünür; eski commit'lere güncel dosya ve biçim denetimi uygulanmaz
+        guncel = guncel_aralik(aralik, yerel) if taban != BOS_AGAC else []
+        if not SIFIR.match(uzak_sha) and subprocess.run(
+                ['git', 'merge-base', '--is-ancestor', uzak_sha, yerel], capture_output=True).returncode:
+            guncel += [x for x in zorla_atilan(fark, aralik) if x[0] not in {yol for yol, _ in guncel}]
+        if guncel:
+            ret_guncel(guncel)
+            kod = 1
+        bicim = bicim_ihlalleri(fark) if taban != BOS_AGAC else []
+        if bicim:
+            ret_bicim(bicim)
+            kod = 1
+    return kod
+
+
+KANCA = '''#!/bin/sh
+# Kayıt koruması (araclar/). Gövde: {govde}
+# Gövde yoksa, çalışmıyorsa ya da yarımsa kanca reddeder; sağlam gövde sonucunu {tamam} (geçti) ya da {ret} (ret) koduyla bildirir.
+kod=yok
+if [ -x "{govde}" ]; then
+  VAKANUVIS_KORUMA_KANCA=1 "{govde}" {ad} "$@"
+  kod=$?
+  [ "$kod" = {tamam} ] && exit 0
+  [ "$kod" = {ret} ] && exit 1
+fi
+cat >&2 <<'SON'
+kayıt koruması çalışmadı, işlem durduruldu. --no-verify kullanma.
+  Gövde yerinde değil, çalıştırılamıyor ya da bozuk: {govde}
+  Klasör taşındıysa kancaları yeni yerinden kur: <yeni yer>/araclar/koruma kur <depo>
+  Dosya silindiyse ya da bozulduysa git geçmişinden geri al (git checkout HEAD -- araclar/koruma), sonra:
+    "{govde}" kur <depo>
+SON
+echo "  (çıkış kodu: $kod)" >&2
+exit 1
+'''
+KIPLER = ('pre-commit', 'commit-msg', 'pre-push')
+KANCA_KODU = {0: 90, 1: 91}  # boş ya da yarım gövdenin 0 ile çıkması "geçti" sanılmasın diye
+
+
+def kanca_metni(kalip, govde, ad):
+    return (kalip.replace('{tamam}', str(KANCA_KODU[0])).replace('{ret}', str(KANCA_KODU[1]))
+            .replace('{ad}', ad).replace('{govde}', govde))
+
+
+def bizim_kanca(yol, ad):
+    """Dosya `kur`un yazdığı bir biçimle, gövde yolu dışında harfi harfine aynı mı."""
+    if os.path.islink(yol) or not os.path.isfile(yol):
+        return False
+    with open(yol, encoding='utf-8', errors='replace') as f:
+        metin = f.read()
+    m = re.search(r'^# Kayıt koruması \(araclar/\)\. Gövde: (.+)$', metin, re.M)
+    return bool(m) and metin == kanca_metni(KANCA, m.group(1), ad)
+
+
+def kur(depo):
+    kok = git('-C', depo, 'rev-parse', '--git-path', 'hooks').decode().strip()
+    kok = kok if os.path.isabs(kok) else os.path.join(depo, kok)
+    os.makedirs(kok, exist_ok=True)
+    govde = os.path.join(BURASI, 'koruma')
+    yollar = [(ad, os.path.join(kok, ad)) for ad in KIPLER]
+    yabanci = [yol for ad, yol in yollar if os.path.lexists(yol) and not bizim_kanca(yol, ad)]
+    for yol in yabanci:
+        print(f'kur: {yol} zaten var ve farklı; dokunulmadı', file=sys.stderr)
+    if yabanci:
+        print('kur: hiçbir kanca yazılmadı', file=sys.stderr)
+        return 1
+    for ad, yol in yollar:
+        gecici = f'{yol}.{os.getpid()}.yeni'  # o sırada çalışan kanca yarım dosya okumasın
+        with open(gecici, 'w', encoding='utf-8') as f:
+            f.write(kanca_metni(KANCA, govde, ad))
+        os.chmod(gecici, 0o755)
+        os.replace(gecici, yol)
+        print(f'kuruldu: {yol}')
+    return 0
+
+
+def main(argv):
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    kip = argv[0]
+    if kip == 'pre-commit':
+        return pre_commit()
+    if kip == 'commit-msg' and len(argv) > 1:
+        return commit_msg(argv[1])
+    if kip == 'pre-push':
+        return pre_push(argv[1] if len(argv) > 1 else 'origin')
+    if kip == 'kur':
+        return kur(os.path.expanduser(argv[1]) if len(argv) > 1 else os.path.dirname(BURASI))
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    try:
+        sonuc = main(sys.argv[1:])
+    except Exception as e:  # denetim çökerse sessizce geçirme: reddet ve nedenini söyle
+        print(f'kayıt koruması: denetim çalışamadı ({e.__class__.__name__}: {str(e)[:300]}). '
+              f"--no-verify kullanma, kullanıcıya bildir.", file=sys.stderr)
+        sonuc = 1
+    kancadan = os.environ.get('VAKANUVIS_KORUMA_KANCA') and sys.argv[1:2] and sys.argv[1] in KIPLER
+    sys.exit(KANCA_KODU.get(sonuc, sonuc) if kancadan else sonuc)

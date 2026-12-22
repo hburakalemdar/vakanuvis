@@ -1,0 +1,3 @@
+- 2026-03-05 · Günlük kelime kartı hedefi 30'dan 15'e indirildi · Tekrar birikince çalışma isteği düştüğü için
+- 2026-03-14 · Dilbilgisi notları yerine kısa ses kayıtlarıyla dinleme eklendi · Konuşma hızına alışmak gerektiği için
+- 2026-03-22 · Konuşma pratiği Pazar 11:00-12:00 saatinden Cumartesi 10:00-11:00 saatine alındı · Pazar uzun sürüşüyle aynı güne gelince odak düştüğü için

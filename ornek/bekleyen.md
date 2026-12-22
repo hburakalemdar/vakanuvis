@@ -1,0 +1,3 @@
+- 2026-03-14 · profil · çıkarım · Seçenek değerlendirirken en fazla üç öneri görmek istiyor · dayanak: gunler/2026-03-14.md
+- 2026-03-20 · seramik · çıkarım · Süs eşyası yerine kupa ve kase gibi işlevsel parçalara odaklanmak istiyor · dayanak: gunler/2026-03-20.md
+- 2026-03-24 · italyanca · karar adayı · Konuşma pratiğini tek 60 dakikalık blok yerine iki ayrı 30 dakikalık oturuma bölmek · dayanak: gunler/2026-03-24.md

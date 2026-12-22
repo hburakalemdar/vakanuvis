@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""araclar/ara: Türkçe harf katlamalı arama. Salt okunur; hiçbir şey yazmaz.
+
+Kullanım: araclar/ara [--projeler] [--hepsi] [--kok KLASOR] [--defter KLASOR] TERIM [TERIM ...]
+- Kapsam: kayıt (.git ve araclar/ hariç), varsa defter klasörü; --projeler ile proje kartlarının (kayitlar/projeler/*.md)
+  ters tırnak içinde yol verdiği, projenin `Yol:` klasöründeki .md dosyaları.
+- Eşleşme: `_turkce.katla` ile büyük-küçük harf duyarsız (İ↔i, I↔ı), şapkasız (â î û ↔ a i u); birden çok terim verilirse hepsini içeren satır.
+- Çıktı: ilk satır `ara: N satır · M dosya`, varsa `· ayrıca ekli hâliyle N satır · M dosya` (yoksa `ara: sonuç yok`, hata
+  `ara: HATA <neden>`); sonra dosyaya göre
+  gruplu. Sıra: önce yolunda terimlerden biri geçen dosyalar (katlamalı ve ASCII: `saglik` ↔ `sağlık`), sonra dosya
+  tarihi (adındaki tarih, yoksa değişiklik tarihi; en yeni önce), eşitlikte eşleşme oranı (eşleşen / dolu satır); `ham/` altındaki
+  dosyalar hep en sonda. Her sonuç `yer:satır: metin`. En çok 20 dosya ve dosya başına 5 satır
+  gösterilir (`    … N satır daha`, `… N dosya daha (tamamı için --hepsi)`); `--hepsi` sınırı kaldırır.
+  300 karakterden uzun satır eşleşmenin çevresinde kırpılır (kesilen uçta `…`); `--hepsi` satırı tam basar.
+- Ekli hâl: terimler bir dosyada aynen geçmiyor ama aynı satırda ek almış ya da sesi değişmiş hâlleri geçiyorsa (`kayıt` ↔
+  `kaydı`, `renk` ↔ `rengi`; kural `_turkce.ayni_kok`, ortak kök en az 4 harf) dosya aynen geçenlerin ardından `ekli hâliyle`
+  başlığı altında, 1-2 harflik terim (`B1`) satırda aynen durmak şartıyla,
+  en çok 5 dosya ve dosya başına 2 satır (aynen geçen hiç yoksa 10 dosya, 3 satır) gösterilir.
+- Kelimeler hiçbir yerde aynı satırda yoksa ilk satır yine `ara: sonuç yok`tur; ardından başka kelimeyle yeniden arama
+  hatırlatması (yalnız ekli hâl bulununca da yazılır), altında `olası` etiketiyle en çok 5 dosya gelir: kelimeler dosyanın
+  ayrı satırlarında ya da yolunda geçiyor (üç harfli kök burada sayılır: `kolum` ↔ `kol`), az dosyada geçen kelime ağır basar. En çok kelimeyi tutan satır bir başlıksa altındaki iki satır da verilir.
+  Kaynak etiketleri: [kayıt], [defter], [proje]. İkili dosya (NUL baytlı) atlanır; UTF-8 olmayan metin
+  dosyası atlanır ve ilk satırda `okunamayan N dosya` diye sayılır.
+Çıkış kodu: 0 sonuç var, 1 sonuç yok (olası dosya gösterilse de), 2 hata.
+"""
+import datetime
+import glob
+import math
+import os
+import re
+import sys
+import unicodedata
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _turkce import ayni_kok, katla  # noqa: E402
+
+KOK = os.path.dirname(os.path.abspath(__file__))
+EV = os.path.expanduser('~')
+TARIH_ADI = re.compile(r'(\d{4}-\d{2}-\d{2})')
+YOL_SATIRI = re.compile(r'Yol:\s*`([^`]+)`')
+TIRNAK = re.compile(r'`([^`\n]+)`')
+EN_COK_DOSYA = 20
+EN_COK_SATIR = 5
+EN_COK_KARAKTER = 300
+EN_COK_OLASI = 5
+EN_COK_EKLI, EN_COK_EKLI_SATIR = 5, 2  # aynen geçen dosya varken
+EN_COK_YALNIZ_EKLI, EN_COK_YALNIZ_EKLI_SATIR = 10, 3  # yokken
+BASLIK_ALTI = 2
+_ASCII = str.maketrans('çğıöşü', 'cgiosu')
+_SAPKA = str.maketrans('âîû', 'aiu')
+YENIDEN = "tek aramayla 'kayıt yok' deme: eş anlamlısıyla ya da daha az kelimeyle yeniden ara (otomobil → araba)"
+SOZ = re.compile(r'\d{4}-\d{2}-\d{2}|[^\W_]+')  # tarih bölünmez; `Häbaläinen` `bal` diye parçalanmaz
+
+
+def duz(s):
+    """Arama katlaması: Türkçe katlama + şapkasız ünlü (`kâğıt` ↔ `kağıt`)."""
+    return katla(s).translate(_SAPKA)
+
+
+def yol_katla(s):
+    """Yol karşılaştırması için: arama katlaması + ASCII (klasör adları `saglik`, `butce` gibi ASCII yazılmış)."""
+    return duz(s).translate(_ASCII)
+
+
+# Soru kalıbı kelimeleri: ekli hâl ve olası dosya aramasında sayılmaz
+DURAK = {yol_katla(x) for x in (
+    'ne neden niye niçin nasıl hangi hangisi kim kimde kaç kaçta nerede zaman bir bu şu için ile veya ama gibi da de ki '
+    'mı mi mu mü en çok daha var yok olan oldu olacak lazım').split()}
+
+
+def anlamli(s):
+    """Metindeki aranabilir kelimeler, ASCII katlanmış. 3 harften kısa kelime ve soru kalıbı atlanır."""
+    return {w for w in SOZ.findall(yol_katla(s)) if len(w) > 2 and w not in DURAK}
+
+
+def kisalar(s):
+    """Metindeki 1-2 harflik kelimeler (`B1`, `C`, `4:15`in rakamları): eki çözülmez, satırda aynen aranır."""
+    return {w for w in SOZ.findall(yol_katla(s)) if len(w) < 3 and w not in DURAK}
+
+
+def kok_bulucu(aranan, kisa=True):
+    """Metinde `aranan` kelimelerin ekli ya da eksiz geçtiği yerleri {aranan: metindeki kelime} olarak veren işlev. Metinler
+    önce kelimelerin ilk iki harfiyle süzülür (üçüncüsü `ağız` ↔ `ağz-ı` gibi değişebilir), kök karşılaştırması yalnız
+    kalan kelimelerde ve kelime başına bir kez yapılır. `kisa`: üç harfli ortak kök sayılır mı (`_turkce.ayni_kok`)."""
+    baslar = sorted({w[:2] for w in aranan})
+    suzgec = re.compile(r'(?<![^\W_])(?:' + '|'.join(map(re.escape, baslar)) + ')')
+    bellek = {}
+
+    def bul(metin):
+        metin, cikti = yol_katla(metin), {}
+        if not aranan or not suzgec.search(metin):
+            return cikti
+        for w in SOZ.findall(metin):
+            if w not in bellek:
+                bellek[w] = [a for a in aranan if ayni_kok(a, w, kisa)] if suzgec.match(w) else []
+            for a in bellek[w]:
+                cikti.setdefault(a, w)
+        return cikti
+    return bul
+
+
+class Hata(Exception):
+    pass
+
+
+def kisalt(yol):
+    return '~' + yol[len(EV):] if yol == EV or yol.startswith(EV + os.sep) else yol
+
+
+def kayit_dosyalari(kok):
+    for k, dizinler, adlar in os.walk(kok):
+        dizinler[:] = sorted(d for d in dizinler if d != '.git' and not (k == kok and d == 'araclar'))
+        for a in sorted(adlar):
+            yield os.path.join(k, a)
+
+
+def proje_dosyalari(kayitlar):
+    """Proje kartının `Yol:` klasörü altında, kartta ters tırnakla adı geçen ve var olan .md dosyaları."""
+    sonuc = []
+    for kart in sorted(glob.glob(os.path.join(kayitlar, 'projeler', '*.md'))):
+        try:
+            metin = open(kart, encoding='utf-8').read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        m = YOL_SATIRI.search(metin)
+        if not m:
+            continue
+        kok = os.path.expanduser(m.group(1).strip())
+        if not os.path.isdir(kok):
+            continue
+        for ad in TIRNAK.findall(metin):
+            if not ad.endswith('.md'):
+                continue
+            yol = os.path.normpath(os.path.join(kok, os.path.expanduser(ad)))
+            if os.path.isfile(yol) and yol not in sonuc:
+                sonuc.append(yol)
+    return sonuc
+
+
+def dosya_tarihi(yol):
+    m = TARIH_ADI.search(os.path.basename(yol))
+    if m:
+        try:
+            return datetime.date.fromisoformat(m.group(1)).isoformat()
+        except ValueError:
+            pass
+    try:
+        return datetime.date.fromtimestamp(os.path.getmtime(yol)).isoformat()
+    except OSError:
+        return ''
+
+
+def ozgun_yer(s, k):
+    """Katlanmış metindeki k. karakteri üreten özgün karakterin yeri. Katlama uzunluğu değiştirebilir (ayrık yazılmış
+    `İ`, birleşik işaret), bu yüzden özgün metnin başlarının katlanmış uzunluğunda ikili arama yapılır."""
+    alt, ust = 1, len(s)
+    while alt < ust:
+        orta = (alt + ust) // 2
+        if len(duz(s[:orta])) > k:
+            ust = orta
+        else:
+            alt = orta + 1
+    return alt - 1
+
+
+def isaret_atla(s, i):
+    """Kesme yeri harfle birleşik işaretinin arasına düşmesin."""
+    while i < len(s) and unicodedata.combining(s[i]):
+        i += 1
+    return i
+
+
+def kirp(s, katli, katlama=duz):
+    """Uzun satırın, en çok farklı terimi bir arada tutan EN_COK_KARAKTER'lik parçası. `katlama` duz ile aynı uzunlukta
+    sonuç vermelidir (duz ya da yol_katla)."""
+    if len(s) <= EN_COK_KARAKTER:
+        return s
+    d = katlama(s)
+    yerler = sorted((m.start(), m.start() + len(t), t) for t in set(katli) for m in re.finditer(re.escape(t), d))
+    eniyi = None
+    for i, (bas, son, t) in enumerate(yerler):
+        gorulen = {t}
+        for j in range(i + 1, len(yerler)):  # dilim alınmaz: 5 MB'lık satırda karesel olur
+            _, son2, t2 = yerler[j]
+            if son2 - bas > EN_COK_KARAKTER:
+                break
+            if t2 not in gorulen:
+                gorulen.add(t2)
+                son = max(son, son2)
+        if eniyi is None or len(gorulen) > eniyi[0]:
+            eniyi = (len(gorulen), bas, son)
+    bas, son = (ozgun_yer(s, eniyi[1]), isaret_atla(s, ozgun_yer(s, eniyi[2] - 1) + 1)) if eniyi else (0, 0)
+    pay = max(0, EN_COK_KARAKTER - (son - bas))
+    sol = max(0, min(bas - pay // 2, len(s) - EN_COK_KARAKTER))
+    sag = min(len(s), max(son, sol + EN_COK_KARAKTER))
+    if sol:  # kelime ortasından başlama ve bitirme; eşleşmeye dokunma
+        bosluk = s.find(' ', sol, min(sol + 20, bas))
+        sol = bosluk + 1 if bosluk >= 0 else isaret_atla(s, sol)
+    if sag < len(s):
+        bosluk = s.rfind(' ', max(sag - 20, son), sag)
+        sag = bosluk if bosluk >= 0 else isaret_atla(s, sag)
+    return ('…' if sol else '') + s[sol:sag] + ('…' if sag < len(s) else '')
+
+
+def ham_mi(ad):
+    return 'ham' in ad.split(os.sep)[:-1]
+
+
+def baslik_mi(s):
+    return s.lstrip().startswith('#')
+
+
+def olasi(terimler, metinler):
+    """Kelimelerin dağınık geçtiği en olası dosyalar: (etiket, ad, geçen kelime sayısı, [(satır no, kırpılmış satır)]). Puan,
+    dosyada ya da yolunda geçen kelimelerin nadirliğinin toplamıdır; eşitlikte kısa dosya önce."""
+    aranan = anlamli(' '.join(terimler))
+    if not aranan:
+        return [], 0
+    bul = kok_bulucu(aranan)
+    adaylar = []
+    for etiket, ad, satirlar in metinler:
+        satir_kok = [bul(s) for s in satirlar]
+        adaylar.append((etiket, ad, satirlar, satir_kok, set(bul(ad)).union(*satir_kok)))
+    say = {k: sum(k in a[4] for a in adaylar) for k in aranan}
+    adaylar = [a for a in adaylar if a[4]]
+    adaylar.sort(key=lambda a: (ham_mi(a[1]), -sum(math.log(1 + len(metinler) / say[k]) for k in a[4]),
+                                sum(map(len, a[2])), a[1]))
+    cikti = []
+    for etiket, ad, satirlar, satir_kok, gecen in adaylar[:EN_COK_OLASI]:
+        i = max(range(len(satirlar)), key=lambda i: (len(satir_kok[i]), not baslik_mi(satirlar[i])))
+        gosterilen = [i] if satir_kok[i] else []  # yalnız yolunda geçiyorsa satır yok
+        if gosterilen and baslik_mi(satirlar[i]):  # cevap başlıkta değil, altındadır
+            for j in range(i + 1, len(satirlar)):
+                if baslik_mi(satirlar[j]) or len(gosterilen) > BASLIK_ALTI:
+                    break
+                if satirlar[j].strip():
+                    gosterilen.append(j)
+        cikti.append((etiket, ad, len(gecen), [(j + 1, kirp(satirlar[j], satir_kok[j].values(), yol_katla))
+                                               for j in gosterilen]))
+    return cikti, len(aranan)
+
+
+def ara(terimler, kayitlar, defter, projeler):
+    """(gruplar, ekliler, okunamayan, metinler) döner; metinler yalnız sonuç yokken olası dosyaları seçmek içindir."""
+    katli = [duz(t) for t in terimler]
+    aranan = anlamli(' '.join(terimler))
+    kisa_terimler, bul = kisalar(' '.join(terimler)), kok_bulucu(aranan, kisa=False)
+    kaynaklar = []
+    if not os.path.isdir(kayitlar):
+        raise Hata(f'kayıt klasörü yok: {kayitlar}')
+    kaynaklar += [('kayıt', y, os.path.relpath(y, kayitlar)) for y in kayit_dosyalari(kayitlar)]
+    if os.path.isdir(defter):
+        kaynaklar += [('defter', y, 'defter/' + os.path.relpath(y, defter)) for y in kayit_dosyalari(defter)]
+    if projeler:
+        kaynaklar += [('proje', y, kisalt(y)) for y in proje_dosyalari(kayitlar)]
+    gruplar, ekliler, okunamayan, metinler = [], [], [], []
+    for etiket, yol, ad in kaynaklar:
+        try:
+            with open(yol, 'rb') as f:
+                ham = f.read()
+        except OSError:
+            okunamayan.append(ad)
+            continue
+        if b'\0' in ham:  # ikili dosya (.DS_Store gibi): grep -I gibi atlanır
+            continue
+        try:
+            satirlar = [s.rstrip('\r') for s in ham.decode('utf-8').split('\n')]
+        except UnicodeDecodeError:
+            okunamayan.append(ad)
+            continue
+        metinler.append((etiket, ad, satirlar))
+        es = [(no, s) for no, s in enumerate(satirlar, 1) for k in (duz(s),) if all(t in k for t in katli)]
+        hedef = gruplar
+        if not es and aranan and len(bul('\n'.join(satirlar))) == len(aranan):
+            hedef = ekliler
+            es = [(no, s) for no, s in enumerate(satirlar, 1) if len(bul(s)) == len(aranan) and kisa_terimler <= kisalar(s)]
+        if es:
+            yolda = any(yol_katla(t) in yol_katla(ad) for t in terimler)
+            oran = len(es) / max(1, len([x for x in satirlar if x.strip()]))
+            hedef.append((etiket, ad, dosya_tarihi(yol), es, yolda, oran))
+    for g in (gruplar, ekliler):
+        g.sort(key=lambda g: g[1])
+        g.sort(key=lambda g: g[5], reverse=True)
+        g.sort(key=lambda g: g[2], reverse=True)
+        g.sort(key=lambda g: g[4], reverse=True)
+        g.sort(key=lambda g: ham_mi(g[1]))
+    return gruplar, ekliler, okunamayan, metinler
+
+
+def bicimle_olasi(dosyalar, aranan):
+    cikti = ['', YENIDEN]
+    if dosyalar:
+        cikti.append(f'olası (kelimeler aynı satırda bulunamadı; dağınık geçen en olası {len(dosyalar)} dosya):')
+    for etiket, ad, gecen, satirlar in dosyalar:
+        cikti.append(f'[olası · {etiket}] {ad} ({gecen}/{aranan} kelime)')
+        cikti += [f'  {ad}:{no}: {s}' for no, s in satirlar]
+    return '\n'.join(cikti)
+
+
+def bicimle(gruplar, ekliler, okunamayan, terimler, hepsi=False):
+    ek = f' · okunamayan {len(okunamayan)} dosya' if okunamayan else ''
+    if not gruplar and not ekliler:
+        return 'ara: sonuç yok' + ek
+    katli = [duz(t) for t in terimler]
+    bul = kok_bulucu(anlamli(' '.join(terimler)), kisa=False)
+
+    def say(grup):
+        return f'{sum(len(g[3]) for g in grup)} satır · {len(grup)} dosya'
+    ekli_say = [('ayrıca ' if gruplar else '') + 'ekli hâliyle ' + say(ekliler)] if ekliler else []
+    cikti = ['ara: ' + ' · '.join(([say(gruplar)] if gruplar else ['aynen geçen yok']) + ekli_say) + ek]
+    if not gruplar:
+        cikti.append(YENIDEN)
+    kirpildi = False
+
+    def grup_yaz(grup, en_cok_dosya, en_cok_satir, kisalt_satir):
+        nonlocal kirpildi
+        gosterilen = grup if hepsi else grup[:en_cok_dosya]
+        for etiket, ad, _, es, _, _ in gosterilen:
+            cikti.append(f'[{etiket}] {ad} ({len(es)})')
+            sinirli = es if hepsi else es[:en_cok_satir]
+            for no, s in sinirli:
+                k = s if hepsi else kisalt_satir(s)
+                kirpildi = kirpildi or k != s
+                cikti.append(f'  {ad}:{no}: {k}')
+            if len(es) > len(sinirli):
+                cikti.append(f'    … {len(es) - len(sinirli)} satır daha')
+                kirpildi = True
+        if len(grup) > len(gosterilen):
+            cikti.append(f'… {len(grup) - len(gosterilen)} dosya daha (tamamı için --hepsi)')
+
+    grup_yaz(gruplar, EN_COK_DOSYA, EN_COK_SATIR, lambda s: kirp(s, katli))
+    if ekliler:
+        cikti.append('ekli hâliyle (dosyada aynen geçmiyor; ek almış ya da sesi değişmiş hâli olabilir, satırı okuyup doğrula):')
+        sinir = (EN_COK_EKLI, EN_COK_EKLI_SATIR) if gruplar else (EN_COK_YALNIZ_EKLI, EN_COK_YALNIZ_EKLI_SATIR)
+        grup_yaz(ekliler, *sinir, lambda s: kirp(s, bul(s).values(), yol_katla))
+    if kirpildi and not cikti[-1].endswith('--hepsi)'):
+        cikti.append('(tamamı için --hepsi)')
+    return '\n'.join(cikti)
+
+
+def main(argv):
+    kayitlar = os.path.dirname(KOK)
+    defter = os.path.join(KOK, 'defter')
+    projeler = hepsi = False
+    terimler = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--projeler':
+            projeler = True
+        elif a == '--hepsi':
+            hepsi = True
+        elif a in ('--kok', '--defter'):
+            i += 1
+            if i >= len(argv):
+                raise Hata(f'{a} değer ister')
+            if a == '--kok':
+                kayitlar = os.path.expanduser(argv[i])
+            else:
+                defter = os.path.expanduser(argv[i])
+        elif a == '--':
+            terimler += argv[i + 1:]
+            break
+        elif a.startswith('--'):
+            raise Hata(f'bilinmeyen seçenek: {a}')
+        else:
+            terimler.append(a)
+        i += 1
+    terimler = [t for t in terimler if t.strip()]
+    if not terimler:
+        raise Hata('terim yok (kullanım: araclar/ara [--projeler] [--hepsi] TERIM [TERIM ...])')
+    gruplar, ekliler, okunamayan, metinler = ara(terimler, kayitlar, defter, projeler)
+    cikti = bicimle(gruplar, ekliler, okunamayan, terimler, hepsi)
+    if not gruplar and not ekliler:
+        cikti += bicimle_olasi(*olasi(terimler, metinler))
+    return cikti, bool(gruplar or ekliler)
+
+
+if __name__ == '__main__':
+    try:
+        cikti, var = main(sys.argv[1:])
+    except Hata as e:
+        print(f'ara: HATA {e}')
+        sys.exit(2)
+    except BrokenPipeError:
+        sys.exit(0)
+    except BaseException as e:
+        print(f'ara: HATA beklenmeyen {e.__class__.__name__}: {str(e)[:200]}')
+        sys.exit(2)
+    try:
+        print(cikti)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    sys.exit(0 if var else 1)

@@ -1,0 +1,3 @@
+- 2026-03-08 · Haftalık sürüş ikiye çıkarıldı: Çarşamba kısa, Pazar uzun · Sadece hafta sonu binince bacaklar toparlanamıyordu
+- 2026-03-18 · Parkura hafif yokuş bölümü eklendi · Düz yolda tempo artık çok rahat kaldığı için
+- 2026-03-27 · Sürüş sonrası 10 dakika esneme zorunlu hale getirildi · Sağ dizde hafif gerginlik tekrarladığı için

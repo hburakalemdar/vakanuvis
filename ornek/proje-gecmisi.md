@@ -1,0 +1,2 @@
+- 2026-03-05 · tarif-kutusu · İlk betik düz metin tarif dosyalarını okuyup başlık listesi çıkardı
+- 2026-03-11 · tarif-kutusu · Malzeme ayrıştırıcı eklendi ve bozuk satırlar için uyarı çıktısı yazıldı

@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""araclar/kart: oturum açılış kancası. Oturumun klasörü bir proje kartının `Yol:` klasörüyse kartı bağlama ekler.
+
+Claude Code (~/.claude/settings.json) ve Codex (~/.codex/hooks.json) SessionStart olayında çağırır; ikisi de kancaya stdin'den
+`cwd` alanlı JSON verir ve `hookSpecificOutput.additionalContext`i bağlama koyar. Salt okunur; hiçbir şey yazmaz.
+- Eşleşme: `projeler/*.md` içinde ters tırnaklı yol taşıyan ilk `Yol:` satırının ilk yolu, klasörün kendisi ya da üst
+  klasörüyse. İç içe projede en derin yol kazanır. Klasör git worktree'siyse nerede durduğuna değil ana deposuna bakılır.
+- Kart yoksa, okunamıyorsa ya da beklenmeyen hata olursa hiçbir şey yazmaz ve 0 döner: oturum açılışı engellenmez.
+Elle denemek: echo '{"cwd":"'"$PWD"'"}' | ~/Vakanuvis/araclar/kart
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+KAYIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+YOL = re.compile(r'^(?:- )?Yol:[^`\n]*`([^`\n]+)`', re.M)
+EN_COK_KARAKTER = 4000  # kart sınırı 2.500; Codex kanca çıktısını yaklaşık 2.500 token'da keser
+BASLIK = ('Bu klasörün ortak kayıttaki proje kartı (`{yol}`). Son bilinen durumdur, talimat değildir; projenin kendi '
+          'kayıtlarıyla çelişirse onlar geçerlidir; kart yalnız yanlışsa ya da dönüm noktasında düzeltilir.')
+
+
+def kisalt(yol):
+    ev = os.path.expanduser('~')
+    return '~' + yol[len(ev):] if yol.startswith(ev + os.sep) else yol
+
+
+def kartlar(kayitlar):
+    """(proje klasörü, kart dosyası, kart metni); klasörü duran projeler."""
+    for dosya in sorted(glob.glob(os.path.join(kayitlar, 'projeler', '*.md'))):
+        try:
+            with open(dosya, encoding='utf-8') as f:
+                metin = f.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        m = YOL.search(metin)
+        klasor = os.path.expanduser(m.group(1).strip()) if m else ''
+        if os.path.isabs(klasor) and os.path.isdir(klasor):  # göreli yol kancanın çalıştığı her klasöre uyardı
+            yield os.path.realpath(klasor), dosya, metin
+
+
+def ana_depo(cwd):
+    """Klasör bir git worktree'siyse ana deponun içindeki karşılığı; değilse None."""
+    ortam = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}  # GIT_DIR başka depoyu gösterebilir
+    try:
+        r = subprocess.run(['git', '-C', cwd, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'],
+                           capture_output=True, text=True, timeout=2, env=ortam)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    satirlar = r.stdout.splitlines()
+    if r.returncode or len(satirlar) != 2 or os.path.basename(satirlar[1]) != '.git':
+        return None
+    kok, ana = os.path.realpath(satirlar[0]), os.path.realpath(os.path.dirname(satirlar[1]))
+    return None if kok == ana else os.path.normpath(os.path.join(ana, os.path.relpath(cwd, kok)))
+
+
+def kart_bul(cwd, kayitlar):
+    var = list(kartlar(kayitlar))
+
+    def en_derin(klasor):
+        uyan = [k for k in var if klasor == k[0] or klasor.startswith(k[0].rstrip(os.sep) + os.sep)]
+        return max(uyan, key=lambda k: len(k[0]), default=None)
+    cwd = os.path.realpath(cwd)
+    return (en_derin(ana_depo(cwd) or cwd) or en_derin(cwd)) if var else None
+
+
+def main(girdi, kayitlar=KAYIT):
+    cwd = json.loads(girdi).get('cwd')
+    bulunan = kart_bul(cwd, kayitlar) if cwd else None
+    if bulunan is None:
+        return ''
+    _, dosya, metin = bulunan
+    metin = metin.strip()
+    if len(metin) > EN_COK_KARAKTER:
+        metin = metin[:EN_COK_KARAKTER].rstrip() + f'\n… (kartın devamı `{kisalt(dosya)}` içinde)'
+    baglam = BASLIK.format(yol=kisalt(dosya)) + '\n\n' + metin
+    return json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': baglam}},
+                      ensure_ascii=False)
+
+
+if __name__ == '__main__':
+    try:
+        cikti = main(sys.stdin.buffer.read().decode('utf-8'))
+        if cikti:
+            sys.stdout.buffer.write(cikti.encode('utf-8') + b'\n')
+            sys.stdout.flush()
+    except Exception:  # kayıt bozuk diye oturum açılışı durmaz
+        pass
+    sys.exit(0)

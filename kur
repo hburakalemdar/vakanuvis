@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""kur: şablondan yeni bir kayıt klasörü açar, git deposunu ve koruma kancalarını kurar.
+
+Kullanım: ./kur [KLASÖR] [--ornek]
+  KLASÖR   varsayılan ~/Vakanuvis; yoksa açılır, içi doluysa hiçbir şeye dokunulmaz
+  --ornek  uydurma bir kişinin (Deniz) kaydıyla doldurur; sistemi denemek için
+
+Yapay zekâ aracının ayar dosyalarına yazmaz; eklenecek satırları ekrana basar.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+BURASI = os.path.dirname(os.path.abspath(__file__))
+
+
+def git(klasor, *argv):
+    r = subprocess.run(['git', '-C', klasor, *argv], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"kur: git {argv[0]} yapılamadı; {klasor} yarım kaldı.\n{r.stderr.strip()}")
+
+
+def kisalt(yol):
+    ev = os.path.expanduser('~')
+    return '~' + yol[len(ev):] if yol.startswith(ev + os.sep) else yol
+
+
+def main(argv):
+    if '-h' in argv or '--help' in argv:
+        print(__doc__)
+        return 0
+    ornek = '--ornek' in argv
+    kalan = [a for a in argv if a != '--ornek']
+    if len(kalan) > 1 or any(a.startswith('-') for a in kalan):
+        print(__doc__, file=sys.stderr)
+        return 2
+    hedef = os.path.abspath(os.path.expanduser(kalan[0] if kalan else '~/Vakanuvis'))
+    if os.path.lexists(hedef) and (not os.path.isdir(hedef) or os.listdir(hedef)):
+        print(f'kur: {hedef} zaten var ve boş değil; dokunulmadı.', file=sys.stderr)
+        return 1
+    shutil.copytree(os.path.join(BURASI, 'sablon'), hedef, dirs_exist_ok=True)
+    if ornek:
+        shutil.copytree(os.path.join(BURASI, 'ornek'), hedef, dirs_exist_ok=True)
+    for klasor, _, adlar in os.walk(hedef):  # .gitkeep yalnız boş klasörü git'te tutmak içindir
+        if '.gitkeep' in adlar and len(os.listdir(klasor)) > 1:
+            os.remove(os.path.join(klasor, '.gitkeep'))
+    shutil.copytree(os.path.join(BURASI, 'araclar'), os.path.join(hedef, 'araclar'),
+                    ignore=shutil.ignore_patterns('test', '__pycache__'))
+    for ad in ('BASLANGIC.md', 'KURALLAR.md'):  # kayıt başka projedeki oturumdan da okunur: yol açık yazılmalı
+        yol = os.path.join(hedef, ad)
+        with open(yol, encoding='utf-8') as f:
+            metin = f.read()
+        with open(yol, 'w', encoding='utf-8') as f:
+            f.write(metin.replace('{KOK}', kisalt(hedef)))
+    with open(os.path.join(hedef, '.gitignore'), 'w', encoding='utf-8') as f:
+        f.write('.DS_Store\n__pycache__/\n')
+    git(hedef, 'init', '-q', '-b', 'main')
+    git(hedef, 'add', '-A')
+    git(hedef, 'commit', '-q', '-m', 'Kayıt klasörünü kur')
+    r = subprocess.run([sys.executable, os.path.join(hedef, 'araclar', 'koruma'), 'kur', hedef], capture_output=True, text=True)
+    if r.returncode:
+        print(f'kur: kancalar kurulamadı.\n{r.stderr.strip()}', file=sys.stderr)
+        return 1
+    kanca = {'hooks': {'SessionStart': [{'matcher': 'startup|clear|compact', 'hooks': [
+        {'type': 'command', 'command': f'"{os.path.join(hedef, "araclar", "kart")}"'}]}]}}
+    print(f'''Kuruldu: {hedef}
+
+1. Yapay zekânın her oturumda okuduğu kural dosyasına şunu ekle.
+   Claude Code (~/.claude/CLAUDE.md):
+     @{hedef}/BASLANGIC.md
+   Codex (~/.codex/AGENTS.md):
+     Oturum başında {hedef}/BASLANGIC.md dosyasını oku ve oradaki kurallara uy.
+
+2. Proje kartı oturum başında kendiliğinden gelsin istersen bunu Claude Code'da ~/.claude/settings.json,
+   Codex'te ~/.codex/hooks.json içindekilerle birleştir:
+{json.dumps(kanca, ensure_ascii=False, indent=2)}
+
+3. Yedek için GİZLİ bir uzak depo bağla. Bağlı değilse kayıt yalnız bu bilgisayarda durur:
+     git -C "{hedef}" remote add origin <gizli depo adresi>
+     git -C "{hedef}" push -u origin main''')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
