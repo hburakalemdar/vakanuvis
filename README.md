@@ -1,109 +1,124 @@
 # Vakanüvis
 
-**Türkçe** | [English](README.en.md)
+**Türkçe** · [English](README.en.md)
 
-**Claude Code ve Codex için kalıcı kişisel kayıt.**
+**Claude Code ve Codex'in, konuşma sırasında kendi tuttuğu kişisel kayıt.**
 
-Vakanüvis, sohbet sırasında verilen kararları, tercihleri ve projelerin son durumunu düz Markdown dosyalarına yazar. Yeni açılan sohbet bu kayıtları okur ve kalınan yerden devam eder.
+Konuşurken verilen kararlar, laf arasında söylenen tercihler ve işlerin son durumu git altındaki düz Markdown dosyalarına yazılır. Sonraki oturum, hangi projede açılırsa açılsın aynı kaydı okur. Amaç, aynı şeyi her oturumda yeniden anlatmamaktır.
 
-Adını Osmanlı'da olayları günü gününe yazan resmî tarihçiden alır. Kaydı kullanıcı değil, yapay zekâ tutar.
+Vakanüvis, olup biteni günü gününe yazan saray tarihçisidir. Burada o görev yapay zekânındır; kullanıcı ayrıca not tutmaz.
 
-## Örnek
+Python, yalnız standart kütüphane · 206 test · [MIT](LICENSE)
 
-Sohbette geçen bir cümle:
+## Kayıtta bir gün
 
-> Şu bisiklet lambalarından hangisi iyi? Bu arada üçten fazla seçenek olunca kararsız kalıyorum.
-
-O günün dosyasına eklenen satır:
+Depodaki örnek kayıt uydurma bir kişinin, Deniz'in kaydıdır. Deniz 14 Mart'ta bisiklet lambası sorarken, üçten fazla seçenek görünce kararsız kaldığını da söyler. "Bunu yaz" demesi gerekmez; o günden kayıtta iki satır kalır:
 
 ```
 gunler/2026-03-14.md
 - alışveriş · Bisiklet lambası bakarken üçten fazla seçenek sunulunca kararsız kaldığını, en fazla üç öneri istediğini söyledi
+
+bekleyen.md
+- 2026-03-14 · profil · çıkarım · Seçenek değerlendirirken en fazla üç öneri görmek istiyor · dayanak: gunler/2026-03-14.md
 ```
 
-Bu tercih artık sonraki sohbetlerin de okuyabildiği kayıttadır.
+İlki söylenendir; günlük dosyası yalnız sona eklenen satırı kabul eder. İkincisi yapay zekânın bundan çıkardığı genellemedir ve Deniz onaylayana kadar karar gibi uygulanmaz.
 
-## Özellikler
+## Denemek için
 
-- **Düz dosya.** Her şey Markdown ve git. Veritabanı, sunucu ve ek paket yok.
-- **Korunan geçmiş.** Eski bir günü silen ya da değiştiren kaydı git kancası reddeder. Silme ancak kullanıcının açık isteğiyle yapılır.
-- **Onay bekleyen çıkarımlar.** Yapay zekânın kendi çıkardığı bilgi ayrı bir dosyada durur, onaylanmadan karar sayılmaz.
-- **Türkçe arama.** `İTALYANCA` araması `italyanca` geçen satırları da getirir; aynen geçmeyen kelimenin ekli hâline bakılır (`kayıt`, `kaydı`).
-- **Proje kartı.** Bir proje klasöründe sohbet açıldığında o projenin son durumu kendiliğinden gelir.
-
-## İkinci beyin sistemlerinden farkı
-
-| | Yaygın ikinci beyin sistemleri | Vakanüvis |
-|---|---|---|
-| **Odak** | Not, makale, video ve görev arşivi | Kullanıcının kararları, tercihleri ve işlerinin durumu |
-| **Geçmiş** | Korunması çoğunlukla yapay zekânın dikkatine bağlı | Git kancasıyla korunur |
-| **Kapsam** | Bazıları yalnız kendi klasöründe çalışır | Bütün projelerde aynı kayıt |
-| **Boyut** | Bazılarında on binlerce satır kod, arama dizini, arka plan işleri | Yaklaşık 2.000 satır Python, arka plan işi yok |
-
-## Kurulum
-
-Gerekenler: Python 3 ve git. macOS'ta denendi; Linux'ta denenmedi, Windows desteklenmiyor.
-
-Uydurma bir kişinin kaydıyla denemek için:
+Python 3 ve git yeterlidir, kurulacak paket yoktur. Aşağıdaki komutlar Deniz'in kaydını geçici bir klasöre kurar; yapay zekâ ayarlarına dokunmaz.
 
 ```sh
 git clone https://github.com/hburakalemdar/vakanuvis
 cd vakanuvis
-./kur ~/vakanuvis-deneme --ornek
-cd ~/vakanuvis-deneme
-araclar/ara sürüş
+./kur /tmp/vakanuvis-deneme --ornek
+cd /tmp/vakanuvis-deneme
 ```
 
-Geçmişi bozma denemesi:
+Podcast fikri ne olmuştu?
 
-```sh
-echo "- iş · tek satır" > gunler/2026-03-27.md
-araclar/kaydet gunler/2026-03-27.md -m "deneme"
+```console
+$ araclar/ara podcast
+ara: 2 satır · 2 dosya
+[kayıt] fikirler/podcast.md (1)
+  fikirler/podcast.md:1: # Haftalık Kısa Podcast
+[kayıt] gunler/2026-03-24.md (1)
+  gunler/2026-03-24.md:1: - iş · Haftalık kısa podcast fikrinden düzenli kayıt ve kurgu süresi bulamayacağı için vazgeçti → fikirler/podcast.md
 ```
 
-```
-eklemeli dosya: gunler/2026-03-27.md içinde silinen/araya eklenen satır var. …
-kaydet: commit atılmadı …
+Geçmiş bir günü değiştiren commit reddedilir:
+
+```console
+$ echo "- spor · bambaşka bir satır" > gunler/2026-03-27.md
+$ git commit -am "eski günü değiştir"
+eklemeli dosya: gunler/2026-03-27.md içinde silinen/araya eklenen satır var. --no-verify kullanma, kullanıcıya bildir.
+  (ilk fark 1. satırda; eklemeli dosyaya yalnız son satırın ardına eklenir. Kullanıcının istediği silme: commit mesajı `Kullanıcı istedi:` ile başlar ve aynı commit o günün gunler/ dosyasına satır ekler.)
 ```
 
-Boş bir kayıt açmak için, depo klasöründe:
+Kancanın mesajı yapay zekâya yazılmıştır; reddedilen oturum ne yapacağını oradan öğrenir.
+
+## Nasıl çalışır
+
+- **Yazan yapay zekâdır.** Neyin kalıcı olduğuna oturum, [KURALLAR.md](sablon/KURALLAR.md) dosyasına göre konuşma sırasında karar verir ve aynı cevapta yazar. Konuşma dökümü alınmaz, arka planda çalışan bir iş yoktur. Her yazma bir commit'tir; `araclar/kaydet` commit eder ve uzak depoya gönderir. Git kancaları klonla gelmediği için, başka bilgisayara alınan kopyada eksik kancaları da ilk yazmada kurar.
+- **Okuma kısa başlar.** Oturum açılırken birkaç satırlık `BASLANGIC.md` yüklenir; bir konunun güncel durumuna ve geçmişine o konu açılınca bakılır.
+- **Söylenen ile çıkarılan ayrı durur.** Kullanıcının sözü, yapay zekânın önerisi ve doğrulanmış sonuç ayrı yazılır. Oturumun kendi çıkarımı `bekleyen.md` dosyasında onay bekler.
+- **Arama Türkçeye göredir.** `araclar/ara` büyük `İ` ile `i`'yi, `â` ile `a`'yı eş sayar; `gerginlik` arandığında `gerginliği` geçen satırı da getirir.
+
+```
+~/Vakanuvis
+├── BASLANGIC.md   her oturumun okuduğu giriş
+├── KURALLAR.md    neyin nereye, nasıl yazılacağı
+├── profil.md      kullanıcıya dair kalıcı bilgi
+├── program.md     haftalık saatler
+├── gunler/        gün gün olanlar
+├── alanlar/       spor, dil gibi konuların güncel durumu
+├── projeler/      her projenin kısa kartı
+├── fikirler/      konuşulan fikirler ve ne oldukları
+├── bekleyen.md    onay bekleyen çıkarımlar
+└── araclar/       kaydet, koruma (git kancası), ara, kart, acik
+```
+
+## İkinci beyin sistemlerinden farkı
+
+Yapay zekâ destekli ikinci beyin sistemleriyle aynı ihtiyaçtan doğar, dört yerde ayrılır:
+
+- **Arşiv değil, kullanıcının kendisi.** Yalnız kararlar, tercihler ve işlerin durumu tutulur. Bu sistemlerin çoğu not, makale ve video arşivini de üstlenir; o yük olmayınca kayıt kısa ve okunur kalır.
+- **Geçmişi kanca korur.** Günlükler ve değişiklik kayıtları gibi eklemeli dosyalarda satır silen ya da değiştiren commit'i git kancası reddeder; bu iş yapay zekânın dikkatine bırakılmaz. Silme yalnız `Kullanıcı istedi:` ile başlayan commit'le yapılır. Güncel durum dosyaları ise yerinde düzenlenir; kanca onlarda dosyanın silinmesini ve metnin yarıdan fazlasının tek commit'te yitmesini reddeder, daha küçük kayıplarda çıkan satırları yapay zekâya tek tek gösterir.
+- **Bütün projelerde aynı kayıt.** Giriş dosyası yapay zekânın genel kural dosyasına bağlanır; oturum hangi klasörde açılırsa açılsın aynı kaydı okur ve aynı kayda yazar. Bu sistemlerin bazıları yalnız kendi klasöründe çalışır. İsteğe bağlı oturum kancası kurulursa, proje klasöründe açılan oturuma o projenin kartı da kendiliğinden gelir.
+- **Küçüktür.** Veritabanı, sunucu, arama dizini yoktur; tamamı yaklaşık 2.200 satır Python'dur. Bu sistemlerin bazıları on binlerce satırdır.
+
+## Kurulum
+
+Depo klasöründe:
 
 ```sh
 ./kur ~/Vakanuvis
 ```
 
-Komut, Claude Code ve Codex ayarlarına eklenecek satırları gösterir; ayar dosyalarına kendisi yazmaz. Yedek için **gizli** bir uzak depo bağlanmalıdır, aksi hâlde kayıt yalnız bilgisayarda kalır. Kayıtlar kullanılan yapay zekâ hizmeti tarafından okunur; şifre ve anahtar yazılmamalıdır.
+Komut boş bir kayıt açar, git deposunu ve kancaları kurar. Claude Code ve Codex'e eklenecek satırları ekrana yazar; ayar dosyalarına kendisi dokunmaz.
 
-## Yapı
+Kayıt başka projelerden de yazıldığı için yapay zekâ aracının izinleri buna uygun olmalıdır. Claude Code, izin verilmemişse her yazmada onay ister. Codex varsayılan ayarda çalışma klasörünün dışına yazamaz ve ağa çıkamaz; kayıt klasörüne yazma ve ağ izni verilmezse kayıt yazılamaz ya da uzak depoya gönderilemez.
 
-| Dosya | İçeriği |
-|---|---|
-| `gunler/` | Gün gün olaylar |
-| `alanlar/` | Spor, dil, sağlık gibi konuların son durumu |
-| `projeler/`, `fikirler/` | Her proje ve fikir için kısa bir kart |
-| `profil.md`, `program.md` | Kullanıcı bilgisi ve haftalık saatler |
-| `bekleyen.md` | Onay bekleyen çıkarımlar |
-
-| Araç | İşi |
-|---|---|
-| `kaydet` | Değişikliği kaydeder ve gönderir; aynı anda yazan iki sohbetin satırlarını da korur |
-| `koruma` | Geçmişin silinmesini engelleyen git kancası |
-| `ara` | Bütün kayıtta Türkçe arama |
-| `kart` | Proje kartını sohbetin başında verir |
-| `acik` | İstendiğinde tarihi geçmiş planları listeler |
-
-Yapay zekânın uyduğu kuralların tamamı [KURALLAR.md](sablon/KURALLAR.md) dosyasındadır.
-
-## Ölçümler ve testler
-
-Laf arasında söylenen 12 bilginin 11'i kaydedildi. Eski sohbetlerde kaçırılmış bilgilerden kurulan daha zor sınavda bu sayı 32'de 14'tür. Yöntem ve sınırlar [OLCUM.md](OLCUM.md) dosyasındadır.
-
-Araçların 190 testi var:
+Kurulu bir kaydın araçları, bu depo güncellendikten sonra şöyle yenilenir; kayıtlara ve `KURALLAR.md` dosyasına dokunulmaz:
 
 ```sh
-for t in acik ara kart kaydet koruma; do python3 -m unittest discover araclar/test/$t; done
+./kur --guncelle ~/Vakanuvis
 ```
 
-## Lisans
+Kayıt kişiseldir: yedek için bağlanacak uzak depo gizli olmalıdır, bağlanmazsa kayıt yalnız o bilgisayarda durur. Dosyaları kullanılan yapay zekâ hizmeti de okuduğundan kayda şifre ya da anahtar yazılmamalıdır.
 
-[MIT](LICENSE)
+## Sınırlar
+
+- Kayıt yapay zekânın o anki dikkatine bağlıdır ve bazen kaçırır. Claude ile yapılan küçük bir sınavda laf arasında söylenen 12 bilginin 11'i kaydedildi. Eski sohbetlerde gerçekten kaçırılmış bilgilerle kurulan daha zor sınavda 32 bilginin 14'ü kaydedildi, 20 sıradan mesajın 4'ü de gereksiz yere yazıldı. Yöntem ve sayıların sınırları [OLCUM.md](OLCUM.md) dosyasındadır.
+- Kanca yanlışlıkla silmeye karşıdır. Güncel dosyalardaki küçük kayıplarda ve koruma araçlarının değiştirilmesinde yalnız uyarır.
+- Silinen satır git geçmişinde ve uzak depoda durmaya devam eder.
+- macOS ve Linux'ta çalışır. Windows'ta WSL gerekir; WSL ile denenmedi.
+- Arayüz, kurallar ve arama Türkçedir.
+
+## Testler
+
+Testlerin tamamı birkaç dakika sürer:
+
+```sh
+for t in acik ara kart kaydet koruma kur; do python3 -m unittest discover araclar/test/$t; done
+```
