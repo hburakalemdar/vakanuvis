@@ -12,7 +12,7 @@ Python, yalnız standart kütüphane · 206 test · [MIT](LICENSE)
 
 ## Kayıtta bir gün
 
-Depodaki örnek kayıt uydurma bir kişinin, Deniz'in kaydıdır. Deniz 14 Mart'ta bisiklet lambası sorarken, üçten fazla seçenek görünce kararsız kaldığını da söyler. "Bunu yaz" demesi gerekmez; o günden kayıtta iki satır kalır:
+Depodaki örnek kayıt kurgulanmış bir kullanıcıya aittir. Kullanıcı 14 Mart'ta bisiklet lambası sorarken, üçten fazla seçenek görünce kararsız kaldığını da söyler. "Bunu yaz" demesi gerekmez; o günden kayıtta iki satır kalır:
 
 ```
 gunler/2026-03-14.md
@@ -22,11 +22,11 @@ bekleyen.md
 - 2026-03-14 · profil · çıkarım · Seçenek değerlendirirken en fazla üç öneri görmek istiyor · dayanak: gunler/2026-03-14.md
 ```
 
-İlki söylenendir; günlük dosyası yalnız sona eklenen satırı kabul eder. İkincisi yapay zekânın bundan çıkardığı genellemedir ve Deniz onaylayana kadar karar gibi uygulanmaz.
+İlki söylenendir; günlük dosyası yalnız sona eklenen satırı kabul eder. İkincisi yapay zekânın bundan çıkardığı genellemedir ve kullanıcı onaylayana kadar karar gibi uygulanmaz.
 
 ## Denemek için
 
-Python 3 ve git yeterlidir, kurulacak paket yoktur. Aşağıdaki komutlar Deniz'in kaydını geçici bir klasöre kurar; yapay zekâ ayarlarına dokunmaz.
+Python 3 ve git yeterlidir, kurulacak paket yoktur. Aşağıdaki komutlar örnek kaydı geçici bir klasöre kurar; yapay zekâ ayarlarına dokunmaz.
 
 ```sh
 git clone https://github.com/hburakalemdar/vakanuvis

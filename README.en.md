@@ -12,7 +12,7 @@ Python, standard library only · 206 tests · [MIT](LICENSE)
 
 ## A day in the record
 
-The sample record in this repository belongs to a made-up person, Deniz. On 14 March, while asking about bike lights, Deniz also mentions getting stuck whenever there are more than three options. Nobody has to say "write that down"; two lines from that day stay in the record (translated here):
+The sample record in this repository belongs to a fictional user. On 14 March, while asking about bike lights, the user also mentions getting stuck whenever there are more than three options. Nobody has to say "write that down"; two lines from that day stay in the record (translated here):
 
 ```
 gunler/2026-03-14.md
@@ -22,11 +22,11 @@ bekleyen.md
 - 2026-03-14 · profile · inference · Wants to see at most three suggestions when weighing options · basis: gunler/2026-03-14.md
 ```
 
-The first is what was said; a daily log only accepts lines appended at the end. The second is the generalization the AI drew from it, and it is not applied as a decision until Deniz approves it.
+The first is what was said; a daily log only accepts lines appended at the end. The second is the generalization the AI drew from it, and it is not applied as a decision until the user approves it.
 
 ## Trying it
 
-Python 3 and git are enough; there is nothing to install. The commands below set up Deniz's record in a temporary folder and leave the AI tools' settings alone.
+Python 3 and git are enough; there is nothing to install. The commands below set up the sample record in a temporary folder and leave the AI tools' settings alone.
 
 ```sh
 git clone https://github.com/hburakalemdar/vakanuvis

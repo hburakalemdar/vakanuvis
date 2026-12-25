@@ -1,4 +1,4 @@
-# Deniz
+# Profil
 
 - Bir halk kütüphanesinde yarı zamanlı çalışıyor; katalog düzenleme ve okur danışma işlerine bakıyor. (2026-03-02)
 - Haftada bir akşam seramik kursuna gidiyor; çark ve el şekillendirme üzerine çalışıyor. (2026-03-02)

@@ -4,7 +4,7 @@
 Kullanım: ./kur [KLASÖR] [--ornek] [--ayri-kanca]
           ./kur --guncelle [KLASÖR]
   KLASÖR   varsayılan ~/Vakanuvis; yoksa açılır, içi doluysa hiçbir şeye dokunulmaz
-  --ornek  uydurma bir kişinin (Deniz) kaydıyla doldurur; sistemi denemek için
+  --ornek  örnek kayıtla doldurur; sistemi denemek için
   --ayri-kanca  git'te bütün depolar için ortak bir kanca klasörü ayarlıysa bu depoya kendi klasörünü verir
   --guncelle  kurulu kayıttaki araçları bu depodakilerle değiştirir; kayıtlara ve KURALLAR.md'ye dokunmaz
 
